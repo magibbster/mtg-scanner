@@ -27,11 +27,11 @@ struct AboutView: View {
                 }
 
                 Section("What's new in \(AppInfo.version)") {
-                    Text("Build around a card: open a card in your deck and turn it on. Suggestions then favor cards that work with it.")
-                    Text("Scan straight into a binder from inside it, and turn a binder into a deck.")
-                    Text("Cards show which binder they're in, with a book icon, in your collection and in decks.")
-                    Text("Press and hold a deck or binder for its options.")
-                    Text("Check the balance now shows which kinds of decks yours is strong or weak against, and finds cards that help.")
+                    Text("Suggest swaps: finds the cards that help your deck the least, and better ones you own to replace them.")
+                    Text("Check the balance counts protection in Commander decks: cards that keep your commander and best creatures safe.")
+                    Text("Tap a heading in a deck, such as Creatures, to hide or show its cards.")
+                    Text("Open a card in a deck, then swipe left or right for the next one.")
+                    Text("Select several cards in a deck to remove them, move them to a binder, or keep them out of swaps. You can also clear a whole deck.")
                 }
 
                 Section("How to") {
@@ -56,6 +56,10 @@ struct AboutView: View {
                         In Binders & Decks, tap + and choose New deck. Then use the links in the deck to choose a commander and add cards.
 
                         For help, tap Suggest cards. It looks at what the deck lacks and explains each pick. “Fill the deck from my cards” makes a whole deck you can then change. Check the balance shows what to improve.
+
+                        To improve a deck, tap Suggest swaps. If you'd rather not lose a card, tap “Keep my card” and it won't be picked again.
+
+                        To change several cards, press and hold one and choose Select. Remove takes them out of the deck, Move puts the copies the deck uses in a binder, and Keep stops Suggest swaps from picking them.
 
                         To build the deck around a card, tap it in the deck and turn on “Build around this card”.
 

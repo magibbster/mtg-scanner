@@ -191,6 +191,8 @@ struct LocationsView: View {
 /// Moves cards to a binder. With a single stack, the user can move just some of the copies.
 struct MoveView: View {
     let ids: Set<UUID>
+    /// Does the move instead of moving whole stacks, for example to move only the copies in a deck.
+    var mover: ((inout Library, UUID?) -> Void)?
     /// Called after the move with the place chosen.
     let onMoved: (UUID?) -> Void
 
@@ -240,7 +242,9 @@ struct MoveView: View {
 
     private func move(to destination: UUID?) {
         store.edit { library in
-            if let single, let copies {
+            if let mover {
+                mover(&library, destination)
+            } else if let single, let copies {
                 library.move(single.id, copies: copies, to: destination)
             } else {
                 library.move(ids, to: destination)

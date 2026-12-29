@@ -236,6 +236,20 @@ public struct Library: Codable, Equatable, Sendable {
         add(moved)
     }
 
+    /// Moves the copies that a deck uses of these cards. Copies already there count, and loose ones go first.
+    public mutating func move(_ names: Set<String>, of deck: Deck, to destination: UUID?) {
+        for name in names {
+            let stacks = entries.filter { $0.name == name }
+            var needed = deck.quantity(of: name) - stacks.filter { $0.locationID == destination }.cardCount
+            let others = stacks.filter { $0.locationID != destination }
+            for stack in others.filter({ $0.locationID == nil }) + others.filter({ $0.locationID != nil }) where needed > 0 {
+                let copies = min(needed, stack.quantity)
+                move(stack.id, copies: copies, to: destination)
+                needed -= copies
+            }
+        }
+    }
+
     // MARK: Importing
 
     /// Adds looked-up cards. Binders and decks named in the file are created if needed; cards

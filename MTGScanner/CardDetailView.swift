@@ -24,7 +24,10 @@ struct CardPager: View {
         // Cards can leave the collection while this is open, for example by being combined with another.
         let owned = Set(store.entries.map(\.id))
         let ids = route.ids.filter(owned.contains)
-        CardPages(ids: ids, store: store, current: $current, onGone: { dismiss() })
+        CardPages(ids: ids, current: Binding(get: { current.map { AnyHashable($0) } }, set: { current = $0?.base as? UUID })) { id in
+            guard let id = id.base as? UUID else { return AnyView(EmptyView()) }
+            return AnyView(CardDetailView(id: id, onGone: { dismiss() }).environment(store))
+        }
             .ignoresSafeArea()
             .background(Color(.systemGroupedBackground))
             .toolbarBackground(.visible, for: .tabBar) // otherwise the card shows through it
@@ -41,12 +44,11 @@ struct CardPager: View {
 }
 
 /// UIKit's page control: it creates pages only as they are needed, and copes with pages that scroll vertically.
-private struct CardPages: UIViewControllerRepresentable {
-    let ids: [UUID]
-    let store: CollectionStore
-    @Binding var current: UUID?
-    /// Called when the open card has left the collection.
-    let onGone: () -> Void
+struct CardPages: UIViewControllerRepresentable {
+    let ids: [AnyHashable]
+    @Binding var current: AnyHashable?
+    /// Makes the page for a card, including its environment.
+    let content: (AnyHashable) -> AnyView
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -66,7 +68,7 @@ private struct CardPages: UIViewControllerRepresentable {
     }
 
     final class Page: UIHostingController<AnyView> {
-        var id: UUID?
+        var id: AnyHashable?
     }
 
     @MainActor
@@ -75,9 +77,8 @@ private struct CardPages: UIViewControllerRepresentable {
 
         init(_ parent: CardPages) { self.parent = parent }
 
-        func page(_ id: UUID) -> Page {
-            let detail = CardDetailView(id: id) { [weak self] in self?.parent.onGone() }
-            let page = Page(rootView: AnyView(detail.environment(parent.store)))
+        func page(_ id: AnyHashable) -> Page {
+            let page = Page(rootView: parent.content(id))
             page.id = id
             return page
         }

@@ -232,6 +232,99 @@ final class DeckTests: XCTestCase {
         XCTAssertEqual(roles("Creatures your opponents control get -2/-2 until end of turn."), [.boardWipe])
         XCTAssertEqual(roles("Exile target instant, or sorcery card with lesser mana value from an opponent's graveyard."), [])
         XCTAssertEqual(roles("Destroy target creature, then draw a card."), [.removal, .draw])
+        XCTAssertEqual(roles("Test deals damage equal to the number of creatures you control plus the number of Equipment you control to target creature."), [.removal])
+        XCTAssertEqual(roles("Whenever this creature deals combat damage to a player, you may return up to one target creature card to your hand."), [])
+    }
+
+    func testProtection() {
+        func protects(_ text: String, type: String = "Instant") -> Bool { CardProfile(card("Test", type: type, text: text)).roles.contains(.protection) }
+        for text in ["Target creature you control gains hexproof and indestructible until end of turn.", "Equipped creature has haste and shroud.\nEquip {0}",
+                     "Creatures you control gain indestructible until end of turn.", "Any number of target nonland permanents you control phase out.",
+                     "Target creature gets +1/+1 until end of turn. It gains protection from the color of your choice until end of turn.",
+                     "Regenerate target creature.", "Exile target creature you control, then return that card to the battlefield under your control.",
+                     "Until end of turn, target creature gains \"When this creature dies, return it to the battlefield tapped under its owner's control.\""] {
+            XCTAssertTrue(protects(text), text)
+        }
+        for text in ["Hexproof", "Indestructible", "{1}: Test gains indestructible until end of turn.", "Sacrifice another creature: Test gains indestructible until end of turn.",
+                     "Destroy target creature.", "Target creature loses hexproof until end of turn.", "Exile target creature. Its controller gains 3 life."] {
+            XCTAssertFalse(protects(text, type: "Creature — Elf"), text)
+        }
+        // Commander decks need some, and other decks don't have to.
+        XCTAssertTrue(DeckHelper(Deck(name: "", format: .commander)).balance.contains { $0.role == .protection })
+        XCTAssertFalse(DeckHelper(Deck(name: "", format: .standard)).balance.contains { $0.role == .protection })
+    }
+
+    func testSwaps() {
+        let mine = (0..<6).map { card("Elf \($0)", 4, mv: Double(1 + $0 / 2), text: "Whenever another Elf enters, you gain 1 life.") }
+            + (0..<2).map { card("Draw \($0)", 4, type: "Sorcery", mv: 4, text: "Draw two cards.") }
+            + [card("Weak", 4, type: "Enchantment", mv: 6, text: "Whenever an artifact you control enters, scry 1."),
+               card("Kill", 2, type: "Instant", mv: 2, text: "Destroy target creature.")]
+        var deck = Deck(name: "Elves", format: .standard)
+        mine.prefix(8).forEach { deck.add($0, copies: 4) }
+        deck.add(mine[8], copies: 4)
+
+        var swaps = DeckHelper(deck).swaps(from: mine)
+        XCTAssertEqual(swaps.first?.out.name, "Weak")
+        XCTAssertEqual(swaps.first?.outReason, "Works best with artifacts, and the deck has none")
+        XCTAssertEqual(swaps.first?.isOwned, true)
+        let kill = card("Kill", 4, type: "Instant", mv: 2, text: "Destroy target creature.")
+        XCTAssertEqual(DeckHelper(deck).swaps(from: [], toBuy: [kill]).first?.isOwned, false)
+
+        // Only as many copies as the user has.
+        let few = DeckHelper(deck).swaps(from: [mine[9]])
+        XCTAssertEqual(few.first?.copies, 2)
+        XCTAssertEqual(few.first?.reasons.first, "Removal: you have 0 of about 6")
+        let count = deck.cardCount
+        var changed = deck
+        changed.apply(few[0])
+        XCTAssertEqual([changed.quantity(of: "Weak"), changed.quantity(of: "Kill"), changed.cardCount], [2, 2, count])
+        changed.setQuantity(1, of: "Weak")
+        let before = changed
+        changed.apply(few[0]) // out of date
+        XCTAssertEqual(changed, before)
+
+        // Cards the user keeps or builds around stay.
+        deck.keptNames = ["Weak"]
+        swaps = DeckHelper(deck).swaps(from: mine)
+        XCTAssertFalse(swaps.contains { $0.out.name == "Weak" })
+        deck.keptNames = nil
+        deck.focusNames = ["Weak"]
+        XCTAssertFalse(DeckHelper(deck).swaps(from: mine).contains { $0.out.name == "Weak" })
+        XCTAssertEqual(DeckHelper(deck).swaps(from: []).count, 0)
+    }
+
+    func testSwapsKeepTheLastCardForAJob() {
+        var deck = Deck(name: "One answer", format: .standard)
+        for index in 0..<8 { deck.add(card("Elf \(index)"), copies: 4) }
+        deck.add(card("Kill", type: "Sorcery", mv: 7, text: "Destroy target creature."), copies: 4)
+        let extra = card("Elf King", 4, cost: "{G}", mv: 1, text: "Other Elf creatures you control get +1/+1.")
+        XCTAssertFalse(DeckHelper(deck).swaps(from: [extra]).contains { $0.out.name == "Kill" })
+    }
+
+    func testClosedSectionsAndOrder() throws {
+        var deck = Deck(name: "Test", format: .commander)
+        deck.add(card("Spell", type: "Instant"))
+        deck.add(card("Zed", mv: 1))
+        deck.add(card("Boss", type: "Legendary Creature — Elf", mv: 5))
+        deck.add(card("Abe", mv: 3))
+        deck.commanderName = "Boss"
+        XCTAssertEqual(deck.namesInOrder, ["Boss", "Zed", "Abe", "Spell"])
+        deck.setClosed(true, [.creatures, .spells])
+        deck.setClosed(false, [.spells])
+        let saved = try JSONDecoder().decode(Deck.self, from: JSONEncoder().encode(deck))
+        XCTAssertTrue(saved.isClosed(.creatures))
+        XCTAssertFalse(saved.isClosed(.spells))
+
+        deck.poolIDs = [UUID()]
+        deck.keptNames = ["Abe"]
+        let pools = deck.poolIDs
+        deck.clear()
+        XCTAssertEqual(deck.cards, [])
+        XCTAssertNil(deck.commanderName)
+        XCTAssertNil(deck.keptNames)
+        XCTAssertEqual(deck.name, "Test")
+        XCTAssertEqual(deck.format, .commander)
+        XCTAssertEqual(deck.poolIDs, pools)
     }
 
     func testBoardWipes() {

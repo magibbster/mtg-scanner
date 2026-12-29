@@ -19,6 +19,29 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(library.entries.map(\.quantity), [4])
     }
 
+    func testMovingTheCardsOfADeck() {
+        var library = Library()
+        let trades = library.addLocation(name: "Trades", kind: .binder)
+        let box = library.addLocation(name: "Box", kind: .binder)
+        library.add(CollectionEntry(card: makeCard("Bolt"), quantity: 3, locationID: trades))
+        library.add(CollectionEntry(card: makeCard("Bolt"), quantity: 2))
+        library.add(CollectionEntry(card: makeCard("Opt"), quantity: 2, locationID: box))
+        library.add(CollectionEntry(card: makeCard("Shock")))
+        func count(_ name: String, _ place: UUID?) -> Int { library.entries.filter { $0.name == name && $0.locationID == place }.cardCount }
+
+        var deck = Deck(name: "Burn", format: .standard)
+        deck.add(DeckCard(makeCard("Bolt"), quantity: 3), copies: 3)
+        deck.add(DeckCard(makeCard("Opt"), quantity: 1))
+        deck.add(DeckCard(makeCard("Missing"), quantity: 1))
+        library.move(["Bolt", "Opt", "Missing"], of: deck, to: box)
+        XCTAssertEqual([count("Bolt", box), count("Bolt", nil), count("Bolt", trades)], [3, 0, 2]) // loose ones first
+        XCTAssertEqual(count("Opt", box), 2) // enough there already
+        XCTAssertEqual(count("Shock", nil), 1)
+        XCTAssertEqual(library.entries.cardCount, 8)
+        library.move(["Bolt"], of: deck, to: nil)
+        XCTAssertEqual(count("Bolt", nil), 3)
+    }
+
     func testDeletingLocationKeepsCardsAndNotes() {
         var library = Library()
         let deck = library.addLocation(name: "Burn", kind: .deck)
