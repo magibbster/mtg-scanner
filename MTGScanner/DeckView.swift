@@ -352,7 +352,7 @@ struct DeckSettingsView: View {
                     TextField("Deck name", text: $name)
                 } footer: {
                     if let binder {
-                        Text("All \(cardCountText(store.library.entries(in: binder.id).cardCount)) in \(binder.name) go on the deck list. The cards stay in the binder.")
+                        Text("Every card in \(binder.name) goes on the deck list (\(cardCountText(store.library.entries(in: binder.id).cardCount))). The cards stay in the binder.")
                     }
                 }
                 Section("Format") {
