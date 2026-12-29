@@ -36,6 +36,11 @@ final class MTGScannerUITests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
     }
 
+    /// Unlike `isHittable`, works for rows that a list has scrolled away.
+    private func isOnScreen(_ element: XCUIElement) -> Bool {
+        element.exists && !element.frame.isEmpty && app.frame.contains(element.frame)
+    }
+
     func testMovingCardsBetweenBinders() {
         launch()
         XCTAssertTrue(text(containing: "7 cards").waitForExistence(timeout: 10))
@@ -80,6 +85,9 @@ final class MTGScannerUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(text(containing: "3 cards").waitForExistence(timeout: 5))
         screenshot("7 Deck")
+        tap(app.tabBars.buttons["Collection"])
+        XCTAssertTrue(text(containing: "Kept in Elves").waitForExistence(timeout: 5))
+        screenshot("50 Binder names")
     }
 
     func testAbout() {
@@ -193,13 +201,13 @@ final class MTGScannerUITests: XCTestCase {
         tap(app.buttons["Add Attercop"])
         if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap() }
         tap(app.buttons["Done"])
-        for _ in 0..<4 where !text(containing: "30 of 60 cards").isHittable { app.swipeDown() }
+        for _ in 0..<4 where !isOnScreen(text(containing: "30 of 60 cards")) { app.swipeDown() }
         XCTAssertTrue(text(containing: "Need 1 card").exists)
         screenshot("29 Deck")
 
         tap(text(containing: "Llanowar Elves"))
         let around = app.switches["Build around this card"]
-        for _ in 0..<4 where !(around.exists && around.isHittable) { app.swipeUp() }
+        for _ in 0..<4 where !isOnScreen(around) { app.swipeUp() }
         around.switches.firstMatch.tap()
         XCTAssertTrue(text(containing: "Suggestions will favor").exists)
         screenshot("45 Build around")
