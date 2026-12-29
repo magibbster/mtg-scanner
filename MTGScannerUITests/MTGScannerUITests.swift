@@ -208,7 +208,7 @@ final class MTGScannerUITests: XCTestCase {
         tap(app.buttons["Check the balance"])
         XCTAssertTrue(text(containing: "Average cost").waitForExistence(timeout: 5) || app.staticTexts["Removal"].exists)
         screenshot("30 Balance")
-        app.swipeUp()
+        for _ in 0..<5 where !text(containing: "can block flyers").exists { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(text(containing: "can block flyers").exists)
         screenshot("31 Balance, further down")
         tap(app.buttons["Done"])
