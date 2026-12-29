@@ -6,12 +6,13 @@ struct DeckView: View {
     let id: UUID
 
     private enum Sheet: Identifiable {
-        case add(DeckSection?), commander, suggest, balance, settings, card(String), share(URL)
+        case add(DeckSection?), commander, suggest, swaps, balance, settings, card(String), share(URL)
         var id: String {
             switch self {
             case .add(let section): "add \(section?.rawValue ?? "")"
             case .commander: "commander"
             case .suggest: "suggest"
+            case .swaps: "swaps"
             case .balance: "balance"
             case .settings: "settings"
             case .card(let name): "card \(name)"
@@ -35,12 +36,18 @@ struct DeckView: View {
                 if deck.format == .prerelease || !store.locations.isEmpty { pool(deck) }
                 Section("Deck help") {
                     Button("Suggest cards", systemImage: "wand.and.stars") { sheet = .suggest }
+                    if !deck.cards.isEmpty { Button("Suggest swaps", systemImage: "arrow.left.arrow.right") { sheet = .swaps } }
                     Button("Check the balance", systemImage: "scalemass") { sheet = .balance }
                 }
                 ForEach(deck.sections) { group in
-                    Section("\(group.section.rawValue) (\(group.count))") {
-                        ForEach(group.cards) { row($0, available[$0.name]) }
-                        addButton(group.section)
+                    let isClosed = deck.isClosed(group.section)
+                    Section {
+                        if !isClosed {
+                            ForEach(group.cards) { row($0, available[$0.name]) }
+                            addButton(group.section)
+                        }
+                    } header: {
+                        header(group, isClosed: isClosed)
                     }
                 }
                 addSection(deck)
@@ -53,9 +60,10 @@ struct DeckView: View {
                 case .add(let section): AddToDeckView(deckID: id, section: section)
                 case .commander: CommanderPicker(deckID: id)
                 case .suggest: SuggestionsView(deckID: id)
+                case .swaps: SwapsView(deckID: id)
                 case .balance: DeckBalanceView(deckID: id)
                 case .settings: DeckSettingsView(deck: deck)
-                case .card(let name): DeckCardView(deckID: id, name: name)
+                case .card(let name): DeckCardPager(deckID: id, name: name)
                 case .share(let url): ShareSheet(url: url).presentationDetents([.medium, .large]).ignoresSafeArea()
                 }
             }
@@ -130,6 +138,23 @@ struct DeckView: View {
         }
     }
 
+    /// Tapping it hides or shows the cards. The count is always there.
+    private func header(_ group: DeckGroup, isClosed: Bool) -> some View {
+        Button {
+            withAnimation { store.edit { $0.updateDeck(id) { $0.setClosed(!isClosed, [group.section]) } } }
+        } label: {
+            HStack {
+                Text("\(group.section.rawValue) (\(group.count))")
+                Spacer()
+                Image(systemName: "chevron.down").rotationEffect(.degrees(isClosed ? -90 : 0)).foregroundStyle(.tint)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(group.section.rawValue) (\(group.count))")
+        .accessibilityValue(isClosed ? "Collapsed" : "Expanded")
+    }
+
     private func addButton(_ section: DeckSection) -> some View {
         Button("Add \(section.rawValue.lowercased())", systemImage: "plus") { sheet = .add(section) }
     }
@@ -157,6 +182,14 @@ struct DeckView: View {
     @ToolbarContentBuilder private func toolbar(_ deck: Deck) -> some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
             Menu {
+                let sections = deck.sections.map(\.section)
+                if sections.contains(where: { !deck.isClosed($0) }) {
+                    Button("Collapse all", systemImage: "rectangle.compress.vertical") { close(true, sections) }
+                }
+                if sections.contains(where: deck.isClosed) {
+                    Button("Expand all", systemImage: "rectangle.expand.vertical") { close(false, sections) }
+                }
+                Divider()
                 Button("Name and format…", systemImage: "pencil") { sheet = .settings }
                 Button("Export deck list…", systemImage: "square.and.arrow.up") { share(deck.listText, as: deck.name) }
                 Button("Export shopping list…", systemImage: "cart") {
@@ -168,6 +201,10 @@ struct DeckView: View {
                 Label("More", systemImage: "ellipsis.circle")
             }
         }
+    }
+
+    private func close(_ isClosed: Bool, _ sections: [DeckSection]) {
+        withAnimation { store.edit { $0.updateDeck(id) { $0.setClosed(isClosed, sections) } } }
     }
 
     private func share(_ text: String, as title: String) {
@@ -262,71 +299,103 @@ private struct BasicLandsSection: View {
     private func edit(_ change: (inout Deck) -> Void) { store.edit { $0.updateDeck(deck.id, change) } }
 }
 
+/// The cards of a deck. Swiping sideways goes through them in the order they're listed.
+private struct DeckCardPager: View {
+    let deckID: UUID
+
+    @Environment(CollectionStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var current: String?
+
+    init(deckID: UUID, name: String) {
+        self.deckID = deckID
+        _current = State(initialValue: name)
+    }
+
+    var body: some View {
+        let names = store.library.deck(deckID)?.namesInOrder ?? []
+        NavigationStack {
+            CardPages(ids: names, current: Binding(get: { current.map { AnyHashable($0) } }, set: { current = $0?.base as? String })) { name in
+                guard let name = name.base as? String else { return AnyView(EmptyView()) }
+                return AnyView(DeckCardView(deckID: deckID, name: name, close: { dismiss() }).environment(store))
+            }
+            .ignoresSafeArea()
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle(current ?? "")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if names.count > 1, let current, let index = names.firstIndex(of: current) {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Text("\(index + 1) of \(names.count)").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+    }
+}
+
 /// One card of a deck, with its number of copies.
 private struct DeckCardView: View {
     let deckID: UUID
     let name: String
+    /// Closes the pages, because the card is gone.
+    let close: () -> Void
 
     @Environment(CollectionStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
     @AppStorage("currency") private var currency = Currency.usd
 
     var body: some View {
-        NavigationStack {
-            Form {
-                if let deck = store.library.deck(deckID), let card = deck.cards.first(where: { $0.name == name }) {
-                    Section {
-                        AsyncImage(url: card.normalImage) { $0.resizable().scaledToFit() } placeholder: {
-                            RoundedRectangle(cornerRadius: 12).fill(.quaternary).aspectRatio(63 / 88, contentMode: .fit)
-                        }
-                        .frame(maxWidth: 260)
-                        .frame(maxWidth: .infinity)
-                        .listRowBackground(Color.clear)
-                        .accessibilityLabel("Picture of \(card.name)")
+        Form {
+            if let deck = store.library.deck(deckID), let card = deck.cards.first(where: { $0.name == name }) {
+                Section {
+                    AsyncImage(url: card.normalImage) { $0.resizable().scaledToFit() } placeholder: {
+                        RoundedRectangle(cornerRadius: 12).fill(.quaternary).aspectRatio(63 / 88, contentMode: .fit)
                     }
-                    Section {
-                        let available = store.library.availability(for: deck)[name]
-                        let usable = store.library.cards(for: deck).filter { $0.name == name }.cardCount
-                        Stepper("In this deck: \(card.quantity)",
-                                onIncrement: deck.canAdd(card, owned: usable) ? { edit { $0.setQuantity(card.quantity + 1, of: name) } } : nil,
-                                onDecrement: card.quantity > 1 ? { edit { $0.setQuantity(card.quantity - 1, of: name) } } : nil)
-                        if let available {
-                            LabeledContent("You own", value: "\(available.owned)")
-                            AvailabilityLabel(available: available)
-                        }
-                        if let binder = store.library.whereabouts(of: name) { LabeledContent("Kept in", value: binder) }
-                        LabeledContent("Price") { PriceText(price: card.price(in: currency), currency: currency) }
-                        if let url = card.scryfallURI { Link("View on Scryfall", destination: url) }
+                    .frame(maxWidth: 260)
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                    .accessibilityLabel("Picture of \(card.name)")
+                }
+                Section {
+                    let available = store.library.availability(for: deck)[name]
+                    let usable = store.library.cards(for: deck).filter { $0.name == name }.cardCount
+                    Stepper("In this deck: \(card.quantity)",
+                            onIncrement: deck.canAdd(card, owned: usable) ? { edit { $0.setQuantity(card.quantity + 1, of: name) } } : nil,
+                            onDecrement: card.quantity > 1 ? { edit { $0.setQuantity(card.quantity - 1, of: name) } } : nil)
+                    if let available {
+                        LabeledContent("You own", value: "\(available.owned)")
+                        AvailabilityLabel(available: available)
                     }
-                    if deck.commander?.name != name && !card.isLand {
-                        let interests = DeckHelper.interests(of: card, known: store.entries.map { DeckCard($0) })
-                        Section {
-                            Toggle("Build around this card", isOn: Binding(get: { deck.isFocus(name) }, set: { isOn in
-                                edit { deck in
-                                    var names = deck.focusNames ?? []
-                                    if isOn { names.insert(name) } else { names.remove(name) }
-                                    deck.focusNames = names
-                                }
-                            }))
-                        } footer: {
-                            Text(interests.isEmpty ? "Nothing on this card asks for a certain kind of card, so this changes little."
-                                : "Suggestions will favor cards that work with it: \(interests.formatted()).")
-                        }
-                    }
+                    if let binder = store.library.whereabouts(of: name) { LabeledContent("Kept in", value: binder) }
+                    LabeledContent("Price") { PriceText(price: card.price(in: currency), currency: currency) }
+                    if let url = card.scryfallURI { Link("View on Scryfall", destination: url) }
+                }
+                if deck.commander?.name != name && !card.isLand {
+                    let interests = DeckHelper.interests(of: card, known: store.entries.map { DeckCard($0) })
                     Section {
-                        if deck.format == .commander, deck.commanderName != name, card.facts?.canBeCommander == true {
-                            Button("Make this the commander") { edit { $0.lead(with: card) } }
-                        }
-                        Button("Remove from deck", role: .destructive) {
-                            dismiss()
-                            edit { $0.setQuantity(0, of: name) }
-                        }
+                        Toggle("Build around this card", isOn: Binding(get: { deck.isFocus(name) }, set: { isOn in
+                            edit { deck in
+                                var names = deck.focusNames ?? []
+                                if isOn { names.insert(name) } else { names.remove(name) }
+                                deck.focusNames = names
+                            }
+                        }))
+                    } footer: {
+                        Text(interests.isEmpty ? "Nothing on this card asks for a certain kind of card, so this changes little."
+                            : "Suggestions will favor cards that work with it: \(interests.formatted()).")
+                    }
+                }
+                Section {
+                    if deck.format == .commander, deck.commanderName != name, card.facts?.canBeCommander == true {
+                        Button("Make this the commander") { edit { $0.lead(with: card) } }
+                    }
+                    Button("Remove from deck", role: .destructive) {
+                        close()
+                        edit { $0.setQuantity(0, of: name) }
                     }
                 }
             }
-            .navigationTitle(name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
     }
 

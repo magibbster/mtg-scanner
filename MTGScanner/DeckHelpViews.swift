@@ -51,7 +51,7 @@ struct SuggestionsView: View {
                             Section {
                                 Picker("Show", selection: $source) { ForEach(Source.allCases, id: \.self) { Text($0.rawValue) } }
                                     .pickerStyle(.segmented)
-                                if source == .shop { pricePicker }
+                                if source == .shop { PricePicker(maxPrice: $maxPrice) }
                             } footer: {
                                 if source == .shop {
                                     Text("Found on Scryfall using its community's tags, and Commander popularity from EDHREC.")
@@ -156,14 +156,6 @@ struct SuggestionsView: View {
         } footer: {
             Text(deck.format != .commander && deck.colors.isEmpty ? "Choose your colors first."
                 : "Adds cards you own until the deck is full, with a balance of creatures, removal and card draw. Then swap any you don't like.")
-        }
-    }
-
-    private var pricePicker: some View {
-        Picker("Highest price", selection: $maxPrice) {
-            ForEach([1, 2, 5, 10, 20, 0], id: \.self) { price in
-                Text(price == 0 ? "Any" : price.formatted(.currency(code: currency.rawValue).precision(.fractionLength(0)))).tag(price)
-            }
         }
     }
 

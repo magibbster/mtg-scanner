@@ -2,7 +2,7 @@ import Foundation
 
 /// A job that every deck needs some cards for.
 public enum CardRole: String, CaseIterable, Sendable {
-    case ramp = "Extra mana", draw = "Card draw", removal = "Removal", boardWipe = "Board wipes"
+    case ramp = "Extra mana", draw = "Card draw", removal = "Removal", boardWipe = "Board wipes", protection = "Protection"
 
     /// The tag the community on Scryfall gives these cards.
     var tag: String {
@@ -11,6 +11,7 @@ public enum CardRole: String, CaseIterable, Sendable {
         case .draw: "draw"
         case .removal: "removal"
         case .boardWipe: "board-wipe"
+        case .protection: "protects-creature"
         }
     }
 
@@ -30,7 +31,7 @@ public enum CardRole: String, CaseIterable, Sendable {
         ],
         .removal: [
             #"(destroy|exile) (up to \w+ )?(other )?(another )?target (?!card|player)(?![^.]*\bcards? (with|from|in)\b)"#,
-            #"deals? .{0,50}damage .{0,40}(target (?!player|opponent)|any target)"#,
+            #"deals? .{0,50}damage (?!to (a|one or more) (player|opponent))[^.\n]{0,140}(target (?!player|opponent)|any target)"#,
             #"target creature[^.]* gets? [+-]\w+/-(?!0)"#, #"\bfights? "#, #"counter target"#,
             #"(return|put) (up to \w+ )?(other )?target [^.]*(owner|library)"#, #"target creature's owner puts"#,
             #"(target|each|that) (player|opponent) sacrifices"#,
@@ -45,6 +46,20 @@ public enum CardRole: String, CaseIterable, Sendable {
             #"returns? (all|each) (?!of )([\w-]+,? ){0,3}?(creatures?|permanents?)\b(?! cards?| you control)[^.]* owner"#,
             #"(sacrifices?|destroys?) the rest|each (player|opponent)[^.]* sacrifices all "#,
             #"(destroy|exile|return|damage to) target (creature|nonland permanent)[\s\S]*\boverload \{"#,
+        ],
+        // Keeps the user's other creatures safe. Cards that only protect themselves don't count.
+        .protection: [
+            #"\b((target|another target|each other|other|all|those|enchanted|equipped|commander) [^.:\n]*|(creatures?|permanents?|commanders?|tokens?)( tokens?)? you (control|own)[^.:\n]*|\btarget [^\n]*\. (it|that creature|they) (also )?)\b(gains?|has|have) [^.:\n]*(?<!lose )\b(hexproof|indestructible|shroud|ward|protection from)\b"#,
+            #"target creature[^.\n]* gains? "when this creature dies, return"#,
+            #"when(ever)? (enchanted (creature|permanent)|a creature you control|(this creature or )?another [^.,]*creature you control)[^.,]* dies[^.]*, return (it|that card)"#,
+            #"(put|target) [^\n]*target creature[^\n]*\. it phases out|equipped creature phases out"#,
+            #"exile (another )?target (nontoken )?(artifact or )?creature( or enchantment)?, then return"#,
+            #"(target|all|each|any number of target|other) [^.\n]*(creatures?|permanents?)[^.\n]* phases? out"#,
+            #"regenerate (another )?(target|each|enchanted|equipped)"#, #"\b(umbra|totem) armor\b"#,
+            #"exile (up to \w+ |any number of |another |one or more )?(other )?(target )?[^.\n]*(creatures?|permanents?) you (control|own)\b[^.\n]*[.,] (then )?(return|at the beginning)"#,
+            #"prevent all [^.\n]*damage that would be dealt [^.\n]*to [^.\n]*creatures? you control"#,
+            #"(target creature|creatures you control)[^.\n]* can't be the targets?"#,
+            #"put (a|an) (indestructible|hexproof|shield) counter on (target|another|each|up to)"#,
         ],
     ].mapValues { $0.map { try! NSRegularExpression(pattern: $0) } }
 }

@@ -22,13 +22,23 @@ public struct Suggestion: Identifiable, Sendable {
     public var id: String { card.name }
 }
 
+/// A card to take out of a deck, and a better one to put in.
+public struct Swap: Identifiable, Sendable {
+    public var out: DeckCard, card: DeckCard
+    public var copies: Int
+    public var outReason: String
+    public var reasons: [String]
+    public var isOwned: Bool
+    public var id: String { "\(out.name) > \(card.name)" }
+}
+
 /// Finds what a deck lacks, and cards that fit.
 ///
 /// The numbers are the community's usual advice: for Commander, about 10 cards each for mana, card draw and
 /// removal, 3 board wipes and 37 lands; for 60 cards, about 24 lands, with cheap cards in the majority; for a
 /// prerelease, 17 lands, about 16 creatures, and as much removal as possible.
 public struct DeckHelper: Sendable {
-    public let deck: Deck
+    public private(set) var deck: Deck
     private let isCommander: Bool
     /// A prerelease deck.
     private let isLimited: Bool
@@ -76,6 +86,7 @@ public struct DeckHelper: Sendable {
         case .draw: isCommander ? 10...20 : isLimited ? 2...7 : 4...14
         case .removal: isCommander ? 10...18 : isLimited ? 4...10 : 6...14
         case .boardWipe: isCommander ? 2...5 : nil
+        case .protection: isCommander ? 3...10 : nil
         }
     }
     private var creatureRange: ClosedRange<Int> { isCommander ? 20...40 : isLimited ? 14...18 : 12...28 }
@@ -91,6 +102,7 @@ public struct DeckHelper: Sendable {
             case .draw: "Without new cards, you run out of plays after a few turns."
             case .removal: "Answers to your opponents' best cards."
             case .boardWipe: "They clear every creature at once, for when you fall behind."
+            case .protection: "They keep your commander and best creatures safe."
             }
             items.append(BalanceItem(name: role.rawValue, count: tally.roles[role] ?? 0, range: range, advice: advice, role: role))
         }
@@ -201,6 +213,128 @@ public struct DeckHelper: Sendable {
         return max(1, min(most, available(card)))
     }
 
+    // MARK: Swaps
+
+    /// How much better a swap has to make the deck. Small differences are a matter of taste.
+    private static let clearlyBetter = 1.5
+
+    /// Swaps that clearly improve the deck, best first. Each takes the ones before it into account.
+    /// `cards` have the number the user has in `quantity`; `toBuy` are cards they don't have.
+    public func swaps(from cards: [DeckCard], toBuy: [DeckCard] = [], limit: Int = 10) -> [Swap] {
+        let owned = candidates(cards), names = Set(cards.map(\.name))
+        var pool = shortlist(owned) + shortlist(candidates(toBuy.filter { !names.contains($0.name) }))
+        var outs = deck.cards.filter { !$0.isLand && $0.facts != nil && !deck.isFocus($0.name) && deck.keptNames?.contains($0.name) != true }
+            .map { Candidate(card: $0, profile: CardProfile($0)) }
+        var helper = self
+        var swaps: [Swap] = []
+        while swaps.count < limit {
+            var best: (gain: Double, out: Int, new: Int, copies: Int)?
+            for (outIndex, out) in outs.enumerated() {
+                let rest = helper.without(out)
+                let worth = rest.fit(out)
+                for (newIndex, new) in pool.enumerated() {
+                    let copies = min(out.card.quantity, available(new.card))
+                    guard copies > 0, rest.isSafe(replacing: out, with: new) else { continue }
+                    // Between equals, a card the user has is better.
+                    let gain = rest.fit(new) - worth - (names.contains(new.card.name) ? 0 : 0.5)
+                    if gain >= Self.clearlyBetter, gain > best?.gain ?? 0 { best = (gain, outIndex, newIndex, copies) }
+                }
+            }
+            guard let best else { break }
+            let out = outs.remove(at: best.out), new = pool.remove(at: best.new)
+            swaps.append(Swap(out: out.card, card: new.card, copies: best.copies, outReason: helper.weakness(of: out),
+                              reasons: strengths(of: new, replacing: out), isOwned: names.contains(new.card.name)))
+            helper.deck.setQuantity(out.card.quantity - best.copies, of: out.card.name)
+            helper.deck.add(new.card, copies: best.copies)
+            helper.tally.add(out.card, out.profile, copies: -best.copies)
+            helper.tally.add(new.card, new.profile, copies: best.copies)
+        }
+        return swaps
+    }
+
+    /// The cards most likely to be worth it: the best ones, and the best for each job.
+    private func shortlist(_ candidates: [Candidate]) -> [Candidate] {
+        let ranked = candidates.map { ($0, fit($0)) }.sorted { ($0.1, $1.0.card.name) > ($1.1, $0.0.card.name) }.map(\.0)
+        var chosen = Array(ranked.prefix(40))
+        for role in CardRole.allCases { chosen += ranked.filter { $0.profile.roles.contains(role) }.prefix(12) }
+        var names = Set<String>()
+        return chosen.filter { names.insert($0.card.name).inserted }
+    }
+
+    private func without(_ candidate: Candidate) -> DeckHelper {
+        var helper = self
+        helper.deck.setQuantity(0, of: candidate.card.name)
+        helper.tally.add(candidate.card, candidate.profile, copies: -candidate.card.quantity)
+        return helper
+    }
+
+    /// Whether the deck keeps enough cards for each job. Called on the deck without the old card.
+    private func isSafe(replacing out: Candidate, with new: Candidate) -> Bool {
+        for role in out.profile.roles where !new.profile.roles.contains(role) {
+            if let range = range(role), (tally.roles[role] ?? 0) < range.lowerBound { return false }
+        }
+        return !out.card.frontType.contains("Creature") || new.card.frontType.contains("Creature") || tally.creatures >= creatureRange.lowerBound
+    }
+
+    /// The score, less if the card needs something that the deck has little of, or only has a small effect.
+    private func fit(_ candidate: Candidate) -> Double {
+        score(candidate).points - (unmet(candidate) == nil ? 0 : candidate.profile.roles.isEmpty ? 2 : 1) - (isMinor(candidate) ? 1.5 : 0)
+    }
+
+    /// An instant or sorcery that does none of the main jobs, such as making a creature bigger for a turn.
+    private func isMinor(_ candidate: Candidate) -> Bool {
+        DeckSection(candidate.card) == .spells && candidate.profile.roles.isEmpty && !candidate.profile.gives.contains(.tokens)
+    }
+
+    /// Something the card depends on that few other cards in the deck provide. Leaves out what every deck has, such as a graveyard.
+    private func unmet(_ candidate: Candidate) -> (theme: Theme, count: Int)? {
+        // Removal works on its own, even if it's better with something.
+        guard candidate.profile.roles.isDisjoint(with: [.removal, .boardWipe]) else { return nil }
+        let themes: [Theme] = [.bigCreatures, .artifacts, .equipment, .enchantments, .lifegain, .spells, .food]
+        let enough = isCommander ? 6 : isLimited ? 3 : 8
+        return themes.filter { candidate.profile.wants.contains($0) && !candidate.profile.gives.contains($0) }
+            .map { ($0, tally.gives[$0] ?? 0) }.filter { $0.1 < enough }.min { $0.1 < $1.1 }
+    }
+
+    /// Why a card can go. Called on the deck that still has it.
+    private func weakness(of out: Candidate) -> String {
+        if let (theme, count) = without(out).unmet(out) {
+            return "Works best with \(theme.label), and the deck has \(count == 0 ? "none" : "only \(count)")"
+        }
+        for role in CardRole.allCases where out.profile.roles.contains(role) {
+            if let range = range(role), let count = tally.roles[role], count > range.upperBound {
+                return "\(role.rawValue): you have \(count), more than the usual \(range.upperBound)"
+            }
+        }
+        let bucket = Self.bucket(out.card)
+        if Double(tally.costs[bucket]) > wantedCards(at: bucket) + 1 {
+            return "You have \(tally.costs[bucket]) cards that cost \(bucket)\(bucket == 6 ? " or more" : ""), more than usual"
+        }
+        if out.card.frontType.contains("Creature"), tally.creatures > creatureRange.upperBound { return "You have plenty of creatures" }
+        if isMinor(out) { return "Only has a small effect" }
+        if !out.profile.roles.contains(where: { range($0) != nil }) { return "Doesn't do one of the main jobs, such as card draw or removal" }
+        return "Does less for this deck than the card below"
+    }
+
+    /// Why a card should go in. Called on the deck as it is now.
+    private func strengths(of new: Candidate, replacing out: Candidate) -> [String] {
+        let shared = CardRole.allCases.first { new.profile.roles.contains($0) && out.profile.roles.contains($0) && range($0) != nil }
+        var reasons = Array(score(new).reasons.filter { $0 != Self.plain }.prefix(2))
+        if reasons.count < 2, let shared, !reasons.contains(where: { $0.hasPrefix(shared.rawValue) }) {
+            reasons.append("Does the same job (\(shared.rawValue.lowercased()))" + (new.card.manaValue < out.card.manaValue ? " and costs less" : ""))
+        }
+        return reasons.isEmpty ? ["Fits the deck better overall"] : reasons
+    }
+
+    private static let plain = "Fits your deck's colors"
+
+    /// The usual number of cards at this cost.
+    private func wantedCards(at bucket: Int) -> Double {
+        let ideal = isCommander ? [0.02, 0.12, 0.24, 0.23, 0.17, 0.12, 0.10]
+            : isLimited ? [0.0, 0.10, 0.28, 0.26, 0.17, 0.11, 0.08] : [0.0, 0.22, 0.30, 0.22, 0.14, 0.08, 0.04]
+        return max(ideal[bucket] * Double(deck.format.size - deck.recommendedLands), 1)
+    }
+
     private func score(_ candidate: Candidate) -> (points: Double, reasons: [String]) {
         let card = candidate.card, profile = candidate.profile
         let spells = Double(max(tally.spells, 1))
@@ -248,10 +382,8 @@ public struct DeckHelper: Sendable {
         }
 
         // A spread of costs, so that there's something to play every turn.
-        let ideal = isCommander ? [0.02, 0.12, 0.24, 0.23, 0.17, 0.12, 0.10]
-            : isLimited ? [0.0, 0.10, 0.28, 0.26, 0.17, 0.11, 0.08] : [0.0, 0.22, 0.30, 0.22, 0.14, 0.08, 0.04]
         let bucket = Self.bucket(card)
-        let want = max(ideal[bucket] * Double(deck.format.size - deck.recommendedLands), 1)
+        let want = wantedCards(at: bucket)
         let have = Double(tally.costs[bucket])
         if have < want {
             points += (want - have) / want
@@ -281,7 +413,7 @@ public struct DeckHelper: Sendable {
             points += 0.8
             reasons.append((0.4, "You can add \(copies(card)) copies"))
         }
-        if reasons.isEmpty { reasons.append((0, "Fits your deck's colors")) }
+        if reasons.isEmpty { reasons.append((0, Self.plain)) }
         return (points, reasons.sorted { $0.0 > $1.0 }.map(\.1))
     }
 

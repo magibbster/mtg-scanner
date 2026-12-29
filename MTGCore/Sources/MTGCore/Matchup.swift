@@ -97,7 +97,7 @@ enum Answer: CaseIterable {
     private static let patterns: [Answer: NSRegularExpression] = [
         .blocksFlyers: #"(^|\n|, )(flying|reach)\b"#,
         .creatures: #"(destroy|exile) (up to \w+ )?(other |another )?target (?![^.]*\bcards? (with|from|in)\b)[^.]*(creature|permanent)\b(?! card| spell| or player)"#
-            + #"|deals? .{0,50}damage .{0,40}(target (?!player|opponent)|any target)|target creature[^.]* gets? [+-]\w+/-(?!0)|\bfights? "#
+            + #"|deals? .{0,50}damage (?!to (a|one or more) (player|opponent))[^.\n]{0,140}(target (?!player|opponent)|any target)|target creature[^.]* gets? [+-]\w+/-(?!0)|\bfights? "#
             + #"|return (up to \w+ )?(other )?target [^.]*(creature|permanent)[^.]*owner|target creature's owner puts"#
             + #"|(target|each|that) (player|opponent) sacrifices|enchanted (creature|permanent) (can't (attack|block)|gets [+-]\w+/-(?!0)|loses all abilities)"#,
         .anySize: #"(destroy|exile) (up to \w+ )?(other |another )?target (?![^.]*\bcards? (with|from|in)\b)[^.]*(creature|permanent)\b(?! card| spell)(?![^.]*((power|toughness|mana value) \w+ or less|with flying|with power \d))"#

@@ -171,6 +171,10 @@ public struct Deck: Codable, Hashable, Identifiable, Sendable {
     public var commanderName: String?
     /// Cards that suggestions should work with, as they do with the commander.
     public var focusNames: Set<String>?
+    /// Cards the user doesn't want to swap out.
+    public var keptNames: Set<String>?
+    /// The kinds of cards whose list is closed on screen.
+    private var closedSections: Set<String>?
     /// Basic lands chosen by the user. Nil to work them out from the cards.
     public var chosenBasics: [String: Int]?
     /// Colors the user wants in a 60-card deck, besides those of its cards.
@@ -260,6 +264,7 @@ public struct Deck: Codable, Hashable, Identifiable, Sendable {
             cards.remove(at: index)
             if commanderName == name { commanderName = nil }
             focusNames?.remove(name)
+            keptNames?.remove(name)
         }
     }
 
@@ -281,6 +286,26 @@ public struct Deck: Codable, Hashable, Identifiable, Sendable {
     public var sections: [DeckGroup] {
         let leader = commander?.name
         return DeckGroup.groups(of: cards.filter { $0.name != leader }.sorted { ($0.manaValue, $0.name) < ($1.manaValue, $1.name) })
+    }
+
+    /// The names of all cards in the order they're listed, starting with the commander.
+    public var namesInOrder: [String] {
+        [commander?.name].compactMap { $0 } + sections.flatMap { $0.cards.map(\.name) }
+    }
+
+    public func isClosed(_ section: DeckSection) -> Bool { closedSections?.contains(section.rawValue) == true }
+
+    public mutating func setClosed(_ isClosed: Bool, _ sections: [DeckSection]) {
+        let names = Set(sections.map(\.rawValue)), closed = closedSections ?? []
+        closedSections = isClosed ? closed.union(names) : closed.subtracting(names)
+    }
+
+    /// Trades copies of one card for another. Does nothing if the deck no longer has them.
+    public mutating func apply(_ swap: Swap) {
+        let count = quantity(of: swap.out.name)
+        guard count >= swap.copies else { return }
+        setQuantity(count - swap.copies, of: swap.out.name)
+        add(swap.card, copies: swap.copies)
     }
 
     // MARK: Lands
