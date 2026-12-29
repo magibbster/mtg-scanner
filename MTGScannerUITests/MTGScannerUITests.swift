@@ -166,7 +166,6 @@ final class MTGScannerUITests: XCTestCase {
     func testBuildingADeck() throws {
         launch()
         tap(app.tabBars.buttons["Binders & Decks"])
-        tap(app.buttons["New"])
         tap(app.buttons["New deck"])
         let name = app.textFields["Deck name"]
         tap(name)
@@ -285,7 +284,6 @@ final class MTGScannerUITests: XCTestCase {
     func testFillingADeck() {
         launch()
         tap(app.tabBars.buttons["Binders & Decks"])
-        tap(app.buttons["New"])
         tap(app.buttons["New deck"])
         tap(app.buttons["Casual"])
         tap(app.buttons["Create"])
@@ -328,7 +326,6 @@ final class MTGScannerUITests: XCTestCase {
     func testPrereleaseDeck() {
         launch(cameraShowing: "https://api.scryfall.com/cards/m10/146?format=image&version=large")
         tap(app.tabBars.buttons["Binders & Decks"])
-        tap(app.buttons["New"])
         tap(app.buttons["New deck"])
         tap(app.buttons["Prerelease"])
         screenshot("37 New prerelease")
@@ -358,7 +355,6 @@ final class MTGScannerUITests: XCTestCase {
         XCTAssertTrue(add.waitForExistence(timeout: 30))
         add.tap()
         tap(app.tabBars.buttons["Binders & Decks"])
-        tap(app.buttons["New"])
         tap(app.buttons["New deck"])
         tap(app.buttons["Create"])
         tap(app.buttons["Choose a commander"])

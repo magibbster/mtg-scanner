@@ -32,6 +32,7 @@ struct AboutView: View {
                     Text("Tap a heading in a deck, such as Creatures, to hide or show its cards.")
                     Text("Open a card in a deck, then swipe left or right for the next one.")
                     Text("Select several cards in a deck to remove them, move them to a binder, or keep them out of swaps. You can also clear a whole deck.")
+                    Text("New deck and New binder are now buttons at the top of Binders & Decks.")
                 }
 
                 Section("How to") {
@@ -53,7 +54,7 @@ struct AboutView: View {
                         Press and hold a card and choose Select, then tap the others. You can move them, change their condition or delete them together.
                         """)
                     topic("Build a deck", "rectangle.stack", """
-                        In Binders & Decks, tap + and choose New deck. Then use the links in the deck to choose a commander and add cards.
+                        In Binders & Decks, tap New deck. Then use the links in the deck to choose a commander and add cards.
 
                         For help, tap Suggest cards. It looks at what the deck lacks and explains each pick. “Fill the deck from my cards” makes a whole deck you can then change. Check the balance shows what to improve.
 

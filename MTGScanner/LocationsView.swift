@@ -50,22 +50,14 @@ struct LocationsView: View {
                         Label("No binders or decks yet", systemImage: "books.vertical")
                     } description: {
                         Text("A deck is a list of cards to play with. A binder records where your cards are kept.")
-                    } actions: {
-                        Button("New deck") { isMakingDeck = true }
-                        Button("New binder") { namePrompt = .new(.binder) }
                     }
                 }
             }
+            .safeAreaInset(edge: .top, spacing: 0) { newButtons }
             .navigationTitle("Binders & Decks")
             .navigationDestination(for: DeckRoute.self) { DeckView(id: $0.id) }
             .navigationDestination(for: Route.self) { CardListView(locationID: $0.id) }
             .navigationDestination(for: CardRoute.self) { CardPager(route: $0) }
-            .toolbar {
-                Menu("New", systemImage: "plus") {
-                    Button("New deck", systemImage: Location.Kind.deck.symbol) { isMakingDeck = true }
-                    Button("New binder", systemImage: Location.Kind.binder.symbol) { namePrompt = .new(.binder) }
-                }
-            }
             .locationNamePrompt($namePrompt)
             .onChange(of: store.deckToOpen) { _, id in
                 guard let id else { return }
@@ -91,6 +83,19 @@ struct LocationsView: View {
                 Text("Its cards stay in your collection.")
             }
         }
+    }
+
+    /// Stays in place while the list scrolls under it.
+    private var newButtons: some View {
+        HStack(spacing: 12) {
+            Button { isMakingDeck = true } label: { Label("New deck", systemImage: "plus").frame(maxWidth: .infinity) }
+            Button { namePrompt = .new(.binder) } label: { Label("New binder", systemImage: "plus").frame(maxWidth: .infinity) }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(.bar)
     }
 
     @ViewBuilder private func content(of sheet: Sheet) -> some View {
