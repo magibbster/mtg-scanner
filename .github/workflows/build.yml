@@ -1,0 +1,71 @@
+name: Build
+
+# Mac minutes are limited, so a push only builds if its last commit message contains [build].
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build]')
+    runs-on: ubuntu-latest
+    container: swift:6.0-noble
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test --package-path MTGCore
+
+  app:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build]')
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test reading card photos
+        run: swift test --package-path MTGCore --filter CardPhotoReaderTests
+      - name: Build and run the UI test
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          xcodebuild test -project MTGScanner.xcodeproj -scheme MTGScanner -destination "id=$device" \
+            -derivedDataPath build -resultBundlePath result.xcresult -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=NO -quiet
+      # Unsigned: Sideloadly or AltStore signs it with your own Apple ID when installing.
+      - name: Make the installable file
+        run: |
+          xcodebuild build -project MTGScanner.xcodeproj -scheme MTGScanner -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} -quiet
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/MTGScanner.app Payload/
+          # Shown on the app's About screen.
+          plutil -insert BuildDate -date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" Payload/MTGScanner.app/Info.plist
+          zip -qry MTGScanner.ipa Payload
+          lipo -archs Payload/MTGScanner.app/MTGScanner
+          plutil -p Payload/MTGScanner.app/Info.plist | grep -E 'CFBundleIdentifier|CFBundleVersion|CFBundleShortVersion|BuildDate|MinimumOSVersion|NSCamera|CFBundleExecutable'
+          ls -l MTGScanner.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MTGScanner-iPhone
+          path: MTGScanner.ipa
+          if-no-files-found: error
+      - name: Show why it failed
+        if: failure()
+        run: |
+          xcrun xcresulttool get test-results tests --path result.xcresult > tests.json
+          jq -r '.. | objects | select(.nodeType == "Failure Message") | .name' tests.json
+          jq -r '.. | objects | select(.nodeType == "Test Case" and .result == "Failed") | .nodeIdentifier' tests.json | while read -r id; do
+            echo "Steps of $id"
+            xcrun xcresulttool get test-results activities --path result.xcresult --test-id "$id" \
+              | jq -r '.. | objects | select(.title? and .startTime?) | "\(.startTime) \(.title)"'
+          done
+      - name: Collect screenshots
+        if: always()
+        run: xcrun xcresulttool export attachments --path result.xcresult --output-path screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: screenshots
+          retention-days: 7

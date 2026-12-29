@@ -1,0 +1,343 @@
+import Foundation
+
+/// How a deck compares with what usually works.
+public struct BalanceItem: Identifiable, Sendable {
+    public enum Status: Sendable { case low, good, high }
+    public var name: String
+    public var count: Int
+    /// The usual number, such as 10...16.
+    public var range: ClosedRange<Int>
+    /// Why it matters.
+    public var advice: String
+    public var role: CardRole?
+    public var id: String { name }
+    public var status: Status { count < range.lowerBound ? .low : count > range.upperBound ? .high : .good }
+}
+
+public struct Suggestion: Identifiable, Sendable {
+    /// With the number of copies to add.
+    public var card: DeckCard
+    /// The most important first.
+    public var reasons: [String]
+    public var id: String { card.name }
+}
+
+/// Finds what a deck lacks, and cards that fit.
+///
+/// The numbers are the community's usual advice: for Commander, about 10 cards each for mana, card draw and
+/// removal, 3 board wipes and 37 lands; for 60 cards, about 24 lands, with cheap cards in the majority; for a
+/// prerelease, 17 lands, about 16 creatures, and as much removal as possible.
+public struct DeckHelper: Sendable {
+    public let deck: Deck
+    private let isCommander: Bool
+    /// A prerelease deck.
+    private let isLimited: Bool
+    /// The commander, and other cards the deck is built around.
+    private let leaders: [(name: String, profile: CardProfile)]
+    /// The deck so far.
+    private var tally = Tally()
+
+    private struct Tally: Sendable {
+        var spells = 0, creatures = 0
+        var roles: [CardRole: Int] = [:]
+        var wants: [Theme: Int] = [:], gives: [Theme: Int] = [:]
+        var types: [String: Int] = [:], mentions: [String: Int] = [:]
+        var costs = [Int](repeating: 0, count: 7)
+
+        mutating func add(_ card: DeckCard, _ profile: CardProfile, copies: Int) {
+            guard !card.isLand else { return }
+            spells += copies
+            if card.frontType.contains("Creature") { creatures += copies }
+            for role in profile.roles { roles[role, default: 0] += copies }
+            for theme in profile.wants { wants[theme, default: 0] += copies }
+            for theme in profile.gives { gives[theme, default: 0] += copies }
+            for type in profile.types { types[type, default: 0] += copies }
+            for word in profile.mentions { mentions[word, default: 0] += copies }
+            costs[DeckHelper.bucket(card)] += copies
+        }
+    }
+
+    public init(_ deck: Deck) {
+        self.deck = deck
+        isCommander = deck.format == .commander
+        isLimited = deck.format == .prerelease
+        leaders = deck.cards.filter { deck.isFocus($0.name) }.map { ($0.name, CardProfile($0)) }
+        for card in deck.cards { tally.add(card, CardProfile(card), copies: card.quantity) }
+    }
+
+    fileprivate static func bucket(_ card: DeckCard) -> Int { min(6, max(0, Int(card.manaValue))) }
+
+    // MARK: Balance
+
+    /// The usual number of cards for a job. Nil if this kind of deck doesn't need any.
+    private func range(_ role: CardRole) -> ClosedRange<Int>? {
+        switch role {
+        case .ramp: isCommander ? 10...15 : nil
+        case .draw: isCommander ? 10...20 : isLimited ? 2...7 : 4...14
+        case .removal: isCommander ? 10...18 : isLimited ? 4...10 : 6...14
+        case .boardWipe: isCommander ? 2...5 : nil
+        }
+    }
+    private var creatureRange: ClosedRange<Int> { isCommander ? 20...40 : isLimited ? 14...18 : 12...28 }
+
+    public var balance: [BalanceItem] {
+        let lands = deck.recommendedLands
+        var items = [BalanceItem(name: "Lands", count: deck.landCount, range: isLimited ? 16...18 : (lands - 2)...(lands + 2),
+                                 advice: "Too few and you can't cast your cards. Too many and you run out of things to do.")]
+        for role in CardRole.allCases {
+            guard let range = range(role) else { continue }
+            let advice = switch role {
+            case .ramp: "Cards that make mana or find lands, so you can play bigger cards sooner."
+            case .draw: "Without new cards, you run out of plays after a few turns."
+            case .removal: "Answers to your opponents' best cards."
+            case .boardWipe: "They clear every creature at once, for when you fall behind."
+            }
+            items.append(BalanceItem(name: role.rawValue, count: tally.roles[role] ?? 0, range: range, advice: advice, role: role))
+        }
+        items.append(BalanceItem(name: "Creatures", count: tally.creatures, range: creatureRange,
+                                 advice: "They attack, and protect you from attacks. Some decks do well with fewer."))
+        items.append(BalanceItem(name: "Cheap cards", count: tally.costs[0...2].reduce(0, +), range: isCommander ? 15...50 : isLimited ? 6...14 : 14...36,
+                                 advice: "Cards that cost 2 or less give you something to do in the first turns."))
+        return items
+    }
+
+    /// Number of cards costing 0, 1, 2, 3, 4, 5, and 6 or more, without lands.
+    public var curve: [Int] { tally.costs }
+
+    public var averageCost: Double {
+        let spells = deck.cards.filter { !$0.isLand }
+        let count = spells.reduce(0) { $0 + $1.quantity }
+        return count == 0 ? 0 : spells.reduce(0) { $0 + $1.manaValue * Double($1.quantity) } / Double(count)
+    }
+
+    /// Other advice that applies to this deck.
+    public var tips: [String] {
+        var tips: [String] = []
+        if tally.spells >= 15 && averageCost > (isCommander ? 3.6 : 3.2) {
+            tips.append("Your cards are expensive on average. Swap some that cost 5 or more for cheaper ones.")
+        }
+        if !isCommander {
+            if deck.colors.count > 2 { tips.append("One or two colors is easier. With more, you'll often have the wrong lands.") }
+            let names = deck.cards.filter { !$0.isLand }.count
+            if tally.spells >= 30 && names * 2 > tally.spells {
+                tips.append("Use 3 or 4 copies of your best cards if you have them. You'll draw them more often.")
+            }
+        }
+        let strong = deck.cards.filter { $0.facts?.isGameChanger == true }.map(\.name)
+        if isCommander && !strong.isEmpty {
+            tips.append("On the official Game Changers list: \(strong.formatted()). Tell your group before you play. "
+                + (strong.count > 3 ? "More than three puts the deck in bracket 4 or higher." : "Up to three is fine in bracket 3."))
+        }
+        return tips
+    }
+
+    // MARK: Suggestions
+
+    private struct Candidate { var card: DeckCard, profile: CardProfile }
+
+    /// Cards to add, best first. `cards` have the number the user has in `quantity`,
+    /// including copies already in the deck.
+    /// With a need, only cards that meet it.
+    public func suggestions(from cards: [DeckCard], need: CardNeed? = nil, limit: Int = 30) -> [Suggestion] {
+        candidates(cards).filter { need?.isMet(by: $0.card, $0.profile) ?? true }
+            .enumerated().map { (order: $0.offset, score: score($0.element), card: $0.element.card) }
+            // Equally good cards stay in the order given.
+            .sorted { ($1.score.points, $0.order) < ($0.score.points, $1.order) }
+            .prefix(limit)
+            .map { _, score, card in
+                var card = card
+                card.quantity = copies(card)
+                return Suggestion(card: card, reasons: Array(score.reasons.prefix(2)))
+            }
+    }
+
+    /// The deck with cards added until it has enough besides its basic lands, or there are no more.
+    public func filled(from cards: [DeckCard]) -> Deck {
+        var helper = self
+        var deck = deck
+        // As many copies as possible of the cards it's built around.
+        for card in cards where deck.focusNames?.contains(card.name) == true && available(card) > 0 {
+            let count = min(available(card), max(0, deck.format.size - deck.recommendedLands - helper.tally.spells))
+            deck.add(card, copies: count)
+            helper.tally.add(card, CardProfile(card), copies: count)
+        }
+        var left = candidates(cards).filter { deck.focusNames?.contains($0.card.name) != true }
+
+        // Lands that make two of the deck's colors, before the basics are worked out.
+        let colors = deck.colors
+        if colors.count > 1 {
+            let lands = cards.filter { card in
+                card.isLand && !card.isBasic && deck.allows(card) && Set(card.facts?.colorIdentity ?? []).intersection(colors).count > 1
+            }
+            var room = (isCommander ? 15 : 8) - deck.cards.filter(\.isLand).reduce(0) { $0 + $1.quantity }
+            for land in lands where room > 0 {
+                let count = min(room, available(land))
+                deck.add(land, copies: count)
+                room -= max(0, count)
+            }
+        }
+        while helper.tally.spells < deck.format.size - deck.recommendedLands,
+              let best = left.indices.map({ ($0, helper.score(left[$0]).points) }).max(by: { $0.1 < $1.1 })?.0 {
+            let pick = left.remove(at: best)
+            let count = min(helper.copies(pick.card), deck.format.size - deck.recommendedLands - helper.tally.spells)
+            deck.add(pick.card, copies: count)
+            helper.tally.add(pick.card, pick.profile, copies: count)
+        }
+        return deck
+    }
+
+    private func candidates(_ cards: [DeckCard]) -> [Candidate] {
+        cards.filter { !$0.isLand && $0.facts != nil && deck.allows($0) && available($0) > 0 }
+            .map { Candidate(card: $0, profile: CardProfile($0)) }
+    }
+
+    /// Copies that could still be added.
+    private func available(_ card: DeckCard) -> Int {
+        min(card.quantity, deck.copyLimit(of: card)) - deck.quantity(of: card.name)
+    }
+
+    private func copies(_ card: DeckCard) -> Int {
+        let most = isLimited ? available(card) : card.manaValue >= 5 || card.typeLine.contains("Legendary") ? 2 : 4
+        return max(1, min(most, available(card)))
+    }
+
+    private func score(_ candidate: Candidate) -> (points: Double, reasons: [String]) {
+        let card = candidate.card, profile = candidate.profile
+        let spells = Double(max(tally.spells, 1))
+        var reasons: [(Double, String)] = []
+        var points = 0.0
+
+        // Jobs the deck lacks cards for.
+        var needed = 0.0
+        for role in CardRole.allCases where profile.roles.contains(role) {
+            guard let range = range(role) else { continue }
+            let have = tally.roles[role] ?? 0
+            if have < range.lowerBound {
+                let gain = 0.8 + 2.5 * Double(range.lowerBound - have) / Double(range.lowerBound)
+                needed += gain
+                reasons.append((gain, "\(role.rawValue): you have \(have) of about \(range.lowerBound)"))
+            } else if have >= range.upperBound {
+                points -= 1.5
+            }
+        }
+        points += min(needed, 4)
+
+        // Teamwork with the commander and cards it's built around, and then with the rest of the deck.
+        var teamwork = 0.0
+        for (name, leader) in leaders where name != card.name {
+            var shared = leader.wants.intersection(profile.gives).union(leader.gives.intersection(profile.wants)).map(\.label)
+            shared += leader.mentions.intersection(profile.types).union(profile.mentions.intersection(leader.types)).map { "\($0) cards" }
+            if !shared.isEmpty {
+                let gain = min(2.5 * Double(shared.count), 4.5)
+                teamwork += gain
+                reasons.append((gain + 1, "Works with \(name): \(shared.sorted().prefix(2).formatted())"))
+            }
+        }
+        points += min(teamwork, 6)
+        let helped = profile.gives.map { ($0, tally.wants[$0] ?? 0) } + profile.wants.map { ($0, tally.gives[$0] ?? 0) }
+        if let (theme, count) = helped.max(by: { ($0.1, $0.0.label) < ($1.1, $1.0.label) }), count >= 3 {
+            let gain = min(2, 5 * Double(count) / spells)
+            points += gain
+            reasons.append((gain, "Goes with \(count) of your cards: \(theme.label)"))
+        }
+        let kin = profile.types.subtracting(["Human"]).map { ($0, (tally.mentions[$0] ?? 0) * 3 + (tally.types[$0] ?? 0)) }
+        if let (type, weight) = kin.max(by: { ($0.1, $0.0) < ($1.1, $1.0) }), weight >= 4 {
+            let gain = min(1.5, 3 * Double(weight) / spells)
+            points += gain
+            reasons.append((gain, "\(type), like others in your deck"))
+        }
+
+        // A spread of costs, so that there's something to play every turn.
+        let ideal = isCommander ? [0.02, 0.12, 0.24, 0.23, 0.17, 0.12, 0.10]
+            : isLimited ? [0.0, 0.10, 0.28, 0.26, 0.17, 0.11, 0.08] : [0.0, 0.22, 0.30, 0.22, 0.14, 0.08, 0.04]
+        let bucket = Self.bucket(card)
+        let want = max(ideal[bucket] * Double(deck.format.size - deck.recommendedLands), 1)
+        let have = Double(tally.costs[bucket])
+        if have < want {
+            points += (want - have) / want
+            if tally.spells >= 15 && have < want * 0.6 && bucket < 6 { reasons.append((0.7, "Fills a gap at cost \(bucket)")) }
+        } else {
+            points -= min(2.5, 1 + 3 * (have - want) / want)
+        }
+
+        if card.frontType.contains("Creature") {
+            if tally.creatures < creatureRange.lowerBound {
+                points += 1
+                reasons.append((0.5, "Your deck needs more creatures"))
+            } else if tally.creatures >= creatureRange.upperBound {
+                points -= 2
+            }
+        }
+        if isCommander, let rank = card.facts?.popularity {
+            points += max(0, 1.2 * (1 - log10(Double(max(rank, 1))) / 4.5))
+            if rank <= 1500 { reasons.append((0.6, "Popular with Commander players")) }
+        }
+        if isLimited && profile.isEvasive {
+            points += 0.7
+            reasons.append((0.6, "Hard to block"))
+        }
+        // More copies make a deck more reliable.
+        if !isCommander && !isLimited && copies(card) >= 3 {
+            points += 0.8
+            reasons.append((0.4, "You can add \(copies(card)) copies"))
+        }
+        if reasons.isEmpty { reasons.append((0, "Fits your deck's colors")) }
+        return (points, reasons.sorted { $0.0 > $1.0 }.map(\.1))
+    }
+
+    /// Two colors to build a deck with, and the cards there are for it.
+    public struct ColorOption: Identifiable, Sendable {
+        public var colors: [CardColor]
+        public var cards: Int, creatures: Int, removal: Int
+        public var id: [CardColor] { colors }
+        fileprivate var points: Double
+    }
+
+    /// Pairs of colors, best first. For a prerelease, the quality of the best 23 cards decides; otherwise, how many there are.
+    public static func colorOptions(for format: DeckFormat, in cards: [DeckCard]) -> [ColorOption] {
+        let usable = cards.filter { !$0.isLand && $0.isLegal(in: format) == true }.map { card -> (card: DeckCard, count: Int, profile: CardProfile) in
+            (card, min(card.quantity, format.copyLimit), CardProfile(card))
+        }
+        var options: [ColorOption] = []
+        for (index, first) in CardColor.allCases.enumerated() {
+            for second in CardColor.allCases.dropFirst(index + 1) {
+                let pair = [first, second], letters = Set(pair.map(\.rawValue))
+                let fitting = usable.filter { $0.card.canBeCast(with: letters) }
+                func total(_ matches: (DeckCard, CardProfile) -> Bool) -> Int {
+                    fitting.reduce(0) { $0 + (matches($1.card, $1.profile) ? $1.count : 0) }
+                }
+                let count = total { _, _ in true }
+                let values = fitting.flatMap { Array(repeating: value($0.card, $0.profile), count: $0.count) }
+                options.append(ColorOption(
+                    colors: pair, cards: count, creatures: total { card, _ in card.frontType.contains("Creature") },
+                    removal: total { _, profile in !profile.roles.isDisjoint(with: [.removal, .boardWipe]) },
+                    points: format == .prerelease ? values.sorted(by: >).prefix(23).reduce(0, +) : Double(count)))
+            }
+        }
+        return options.filter { $0.cards > 0 }.sorted { ($0.points, $0.cards) > ($1.points, $1.cards) }
+    }
+
+    /// Roughly how good a card is in a prerelease, where creatures and removal win most games.
+    private static func value(_ card: DeckCard, _ profile: CardProfile) -> Double {
+        var value = card.frontType.contains("Creature") ? 1.0 : 0.5
+        if !profile.roles.isDisjoint(with: [.removal, .boardWipe]) { value += 1.2 }
+        if profile.roles.contains(.draw) { value += 0.4 }
+        if profile.isEvasive { value += 0.4 }
+        if profile.gives.contains(.bigCreatures) { value += 0.2 }
+        return value
+    }
+
+    /// Scryfall searches for cards the deck could use: what it lacks most, and what its commander likes.
+    func searches(need: CardNeed?) -> [String] {
+        if let need { return [need.search] }
+        let lacking = balance.filter { $0.role != nil && $0.status == .low }
+            .sorted { Double($0.count) / Double($0.range.lowerBound) < Double($1.count) / Double($1.range.lowerBound) }
+            .prefix(2).map { "otag:\($0.role!.tag)" }
+        // Words in the commander's text that are really creature types, which its own types and the deck's confirm.
+        let types = Set(leaders.flatMap { _, leader in leader.mentions.filter { leader.types.contains($0) || tally.types[$0] != nil } })
+        let themes = !leaders.isEmpty ? Set(leaders.flatMap(\.profile.wants)).map(\.search)
+            : tally.wants.filter { $0.value >= 4 }.max { $0.value < $1.value }.map { [$0.key.search] } ?? []
+        let likes = (types.map { "t:\($0.lowercased())" } + themes).sorted()
+        return lacking + (likes.isEmpty ? (lacking.isEmpty ? ["t:creature"] : []) : ["(\(likes.joined(separator: " or ")))"])
+    }
+}

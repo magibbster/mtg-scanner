@@ -1,0 +1,25 @@
+#if DEBUG
+import Foundation
+import MTGCore
+
+extension Library {
+    /// Used instead of the saved collection when launched with `-sampleData`, for the UI test.
+    static var sample: Library {
+        func card(_ name: String, _ number: String, _ type: String, _ colors: [String], _ usd: String, _ text: String) -> ScryfallCard {
+            let json: [String: Any] = [
+                "id": "sample-\(number)", "name": name, "set": "dom", "set_name": "Dominaria", "collector_number": number,
+                "rarity": "common", "type_line": type, "cmc": 1, "colors": colors, "finishes": ["nonfoil", "foil"],
+                "prices": ["usd": usd], "oracle_text": text, "mana_cost": "{\(colors[0])}", "color_identity": colors,
+                "legalities": ["standard": name == "Shivan Fire" ? "not_legal" : "legal", "commander": "legal"],
+            ]
+            return try! JSONDecoder().decode(ScryfallCard.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        var library = Library()
+        library.add(CollectionEntry(card: card("Llanowar Elves", "168", "Creature — Elf Druid", ["G"], "0.46", "{T}: Add {G}."), quantity: 4))
+        library.add(CollectionEntry(card: card("Opt", "60", "Instant", ["U"], "0.10", "Scry 1.\nDraw a card.")))
+        library.add(CollectionEntry(card: card("Shivan Fire", "142", "Instant", ["R"], "0.05", "Shivan Fire deals 2 damage to target creature."), quantity: 2))
+        library.addLocation(name: "Trade binder", kind: .binder)
+        return library
+    }
+}
+#endif

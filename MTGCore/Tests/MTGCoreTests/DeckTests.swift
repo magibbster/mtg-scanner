@@ -1,0 +1,402 @@
+import XCTest
+@testable import MTGCore
+
+final class DeckTests: XCTestCase {
+    private func card(_ name: String, _ quantity: Int = 1, cost: String = "{1}{G}", identity: [String] = ["G"], type: String = "Creature — Elf",
+                      mv: Double = 2, legal: [String] = ["standard", "commander"], text: String = "", usd: String? = nil) -> DeckCard {
+        var card = makeCard(name, type: type, mv: mv, usd: usd)
+        card.manaCost = cost
+        card.colorIdentity = identity
+        card.oracleText = text
+        card.legalities = ["standard": "not_legal", "commander": "not_legal"].merging(legal.map { ($0, "legal") }, uniquingKeysWith: { $1 })
+        return DeckCard(card, quantity: quantity)
+    }
+
+    private func lands(_ deck: Deck) -> [String: Int] {
+        Dictionary(uniqueKeysWithValues: deck.basics.map { ($0.land.rawValue, $0.count) })
+    }
+
+    func testLandsFollowTheColors() {
+        var deck = Deck(name: "Two colors", format: .standard)
+        XCTAssertEqual(lands(deck), [:])
+        for index in 0..<6 { deck.add(card("Green \(index)", cost: "{1}{G}{G}", mv: 3), copies: 4) }
+        for index in 0..<3 { deck.add(card("Black \(index)", cost: "{2}{B}", identity: ["B"], mv: 3), copies: 4) }
+        XCTAssertEqual(deck.recommendedLands, 25)
+        XCTAssertEqual(lands(deck), ["Forest": 19, "Swamp": 5]) // 24, to make 60 cards
+        XCTAssertEqual(deck.cardCount, 60)
+        // Special lands replace basics, and basics that are added change nothing.
+        deck.add(card("Mirkwood", type: "Land", mv: 0), copies: 4)
+        deck.add(card("Forest", type: "Basic Land — Forest", mv: 0), copies: 9)
+        XCTAssertEqual(lands(deck).values.reduce(0, +), 20)
+        XCTAssertEqual(deck.landCount, 24)
+        // Unless the user chooses them.
+        deck.chosenBasics = ["Forest": 10]
+        deck.add(card("Swamp", type: "Basic Land — Swamp", mv: 0), copies: 2)
+        XCTAssertEqual(lands(deck), ["Forest": 10, "Swamp": 2])
+        XCTAssertTrue(deck.problems.contains { $0.text.hasPrefix("16 lands is low. About 25") }, "\(deck.problems)")
+    }
+
+    func testSplitColorsAndSmallShares() {
+        var deck = Deck(name: "Hybrid", format: .casual)
+        deck.add(card("Nori", cost: "{1}{R/W}", identity: ["R", "W"]), copies: 4)
+        XCTAssertEqual(lands(deck), ["Plains": 12, "Mountain": 12])
+        for index in 0..<9 { deck.add(card("Red \(index)", cost: "{R}{R}{R}", identity: ["R"]), copies: 4) }
+        deck.add(card("Splash", cost: "{U}", identity: ["U"]))
+        XCTAssertEqual(lands(deck)["Island"], 1) // a color is never left without a land
+        XCTAssertEqual(lands(deck).values.reduce(0, +), deck.recommendedLands)
+    }
+
+    func testCommanderRules() {
+        var deck = Deck(name: "Wolves", format: .commander)
+        XCTAssertTrue(deck.problems.contains { $0.text == "Choose a commander." })
+        deck.lead(with: card("The Chief Warg", cost: "{2}{B}{G}", identity: ["B", "G"], type: "Legendary Creature — Wolf", mv: 4))
+        XCTAssertEqual(deck.commander?.facts?.canBeCommander, true)
+        XCTAssertEqual(lands(deck), ["Swamp": 19, "Forest": 18])
+        for index in 0..<62 { deck.add(card("Bear \(index)", cost: "{2}{G}", mv: 3)) }
+        XCTAssertEqual(deck.recommendedLands, 38)
+        XCTAssertEqual(deck.landCount, 37) // to make 100 cards
+        XCTAssertEqual(deck.problems, [])
+        for index in 62..<65 { deck.add(card("Bear \(index)", cost: "{2}{G}", mv: 3)) }
+        XCTAssertEqual(deck.problems, [DeckProblem(isBroken: true, text: "Take out 4 cards.")])
+        XCTAssertEqual(deck.missingCards, 0)
+        for index in 62..<65 { deck.setQuantity(0, of: "Bear \(index)") }
+
+        deck.setQuantity(2, of: "Bear 1")
+        deck.add(card("Bolt", cost: "{R}", identity: ["R"], type: "Instant"))
+        deck.add(card("Banned", legal: []))
+        let texts = deck.problems.filter(\.isBroken).map(\.text)
+        XCTAssertEqual(texts.prefix(3), ["Not in your commander's colors: Bolt.", "Not allowed in Commander: Banned.", "Too many copies: Bear 1."])
+        XCTAssertNil(lands(deck)["Mountain"])
+        deck.setQuantity(0, of: "The Chief Warg")
+        XCTAssertNil(deck.commanderName)
+    }
+
+    func testColorsFollowTheCards() {
+        var deck = Deck(name: "Colors", format: .standard)
+        let red = card("Red", cost: "{1}{R}", identity: ["R"]), green = card("Green")
+        let both = card("Both", cost: "{R}{G}", identity: ["R", "G"]), either = card("Either", cost: "{R/W}", identity: ["R", "W"])
+        let plain = card("Plain", cost: "{3}", identity: []), old = card("Old", cost: "{R}", identity: ["R"], legal: ["commander"])
+        XCTAssertTrue([red, green, both, either, plain].allSatisfy(deck.allows))
+        XCTAssertFalse(deck.allows(old))
+        deck.add(red)
+        XCTAssertEqual(deck.colors, ["R"])
+        XCTAssertEqual([red, green, both, either, plain].map(deck.allows), [true, false, false, true, true])
+        deck.chosenColors = ["G"]
+        XCTAssertEqual(deck.colors, ["R", "G"])
+        XCTAssertEqual(deck.cardColors, ["R"])
+        XCTAssertTrue(deck.allows(both))
+        deck.add(either)
+        XCTAssertEqual(deck.colors, ["R", "G"]) // red pays for it
+        XCTAssertFalse(deck.allows(card("Plateau", cost: "", identity: ["R", "W"], type: "Land")))
+        XCTAssertTrue(deck.allows(card("Taiga", cost: "", identity: ["R", "G"], type: "Land")))
+        XCTAssertEqual(card("Prison", cost: "{G/P}{2/W}").castingColors, [])
+    }
+
+    func testOnlyOwnedCards() {
+        var deck = Deck(name: "Owned", format: .standard)
+        let elf = card("Elf")
+        deck.add(elf, copies: 2)
+        XCTAssertFalse(deck.canAdd(elf, owned: 2))
+        XCTAssertTrue(deck.canAdd(elf, owned: 3))
+        deck.usesOnlyOwnedCards = false
+        XCTAssertTrue(deck.canAdd(elf, owned: 0))
+        deck.add(elf, copies: 2)
+        XCTAssertFalse(deck.canAdd(elf, owned: 9)) // four at most
+    }
+
+    func testRoles() {
+        func roles(_ text: String, type: String = "Sorcery") -> Set<CardRole> { CardProfile(card("Test", type: type, text: text)).roles }
+        XCTAssertEqual(roles("Search your library for a basic land card, put it onto the battlefield tapped, then shuffle."), [.ramp])
+        XCTAssertEqual(roles("Draw two cards."), [.draw])
+        XCTAssertEqual(roles("Destroy target creature."), [.removal])
+        XCTAssertEqual(roles("Destroy all creatures."), [.boardWipe])
+        XCTAssertEqual(roles("This spell costs {1} less to cast if it's your turn. Flying"), [])
+        XCTAssertEqual(roles("Trample (This creature can deal damage to target player.)", type: "Creature — Elf"), [])
+        XCTAssertEqual(roles("{T}: Add {G}.", type: "Land"), [])
+    }
+
+    func testSuggestionsFillGaps() {
+        var deck = Deck(name: "Helper", format: .commander)
+        deck.lead(with: card("Boss", type: "Legendary Creature — Elf", mv: 3, text: "Other Elves you control get +1/+1."))
+        var mine = (0..<30).map { card("Bear \($0)", type: "Creature — Bear", mv: Double($0 % 6 + 1)) }
+        mine += (0..<30).map { card("Elf \($0)", type: "Creature — Elf", mv: Double($0 % 6 + 1)) }
+        mine += (0..<12).map { card("Draw \($0)", type: "Sorcery", mv: Double($0 % 4 + 1), text: "Draw two cards.") }
+        mine += (0..<12).map { card("Kill \($0)", type: "Instant", mv: Double($0 % 4 + 1), text: "Destroy target creature.") }
+        mine.append(card("Bolt", cost: "{R}", identity: ["R"], type: "Instant", text: "Destroy target creature."))
+
+        let helper = DeckHelper(deck)
+        XCTAssertEqual(helper.suggestions(from: mine, need: .role(.draw)).count, 12)
+        let elf = helper.suggestions(from: mine, limit: 99).first { $0.card.name == "Elf 1" }
+        XCTAssertEqual(elf?.reasons.first, "Works with Boss: Elf cards")
+        XCTAssertFalse(helper.suggestions(from: mine, limit: 99).contains { $0.card.name == "Bolt" })
+
+        let full = helper.filled(from: mine)
+        XCTAssertEqual(full.cardCount, 100)
+        XCTAssertEqual(full.problems, [])
+        let balance = Dictionary(uniqueKeysWithValues: DeckHelper(full).balance.map { ($0.name, $0) })
+        for name in ["Lands", "Card draw", "Removal", "Creatures"] { XCTAssertEqual(balance[name]?.status, .good, name) }
+        XCTAssertEqual(balance["Extra mana"]?.status, .low) // there are none to pick
+        XCTAssertGreaterThan(full.cards.filter { $0.name.hasPrefix("Elf") }.count, full.cards.filter { $0.name.hasPrefix("Bear") }.count)
+    }
+
+    func testFillingA60CardDeck() {
+        var deck = Deck(name: "Sixty", format: .standard)
+        deck.chosenColors = ["G"]
+        let mine = (0..<20).map { card("Elf \($0)", 3, mv: Double($0 % 5 + 1)) }
+        let full = DeckHelper(deck).filled(from: mine)
+        XCTAssertEqual(full.cardCount, 60)
+        XCTAssertTrue(full.cards.allSatisfy { $0.quantity <= 3 })
+        // Copies already in the deck count towards those owned.
+        deck.add(mine[0], copies: 2)
+        XCTAssertEqual(DeckHelper(deck).filled(from: Array(mine.prefix(1))).quantity(of: "Elf 0"), 3)
+        deck.add(mine[0])
+        XCTAssertEqual(DeckHelper(deck).suggestions(from: Array(mine.prefix(1))).count, 0)
+        XCTAssertEqual(DeckHelper.colorOptions(for: .standard, in: mine).first?.cards, 60)
+    }
+
+    func testPrerelease() {
+        var library = Library()
+        let id = library.addDeck(Deck(name: "Friday", format: .prerelease))
+        library.addPool(for: id)
+        library.addPool(for: id) // it already has one
+        XCTAssertEqual(library.locations.map(\.name), ["Friday cards"])
+        library.add(CollectionEntry(card: makeCard("Elf"), quantity: 9)) // not opened at the event
+        library.add(CollectionEntry(card: makeCard("Elf"), quantity: 5, locationID: library.locations[0].id))
+        library.updateDeck(id) { $0.add(card("Elf"), copies: 5) }
+        let deck = library.deck(id)!
+        XCTAssertEqual(library.cards(for: deck).cardCount, 5)
+        // Any deck can use a binder. A card kept elsewhere still counts as owned.
+        var casual = Deck(name: "Casual", format: .casual, cards: [card("Bear")])
+        XCTAssertEqual(library.cards(for: casual).cardCount, 14)
+        casual.poolIDs = deck.poolIDs
+        XCTAssertEqual(library.cards(for: casual).cardCount, 5)
+        let trades = library.addLocation(name: "Trades", kind: .binder)
+        library.add(CollectionEntry(card: makeCard("Opt"), quantity: 2, locationID: trades))
+        casual.poolIDs?.insert(trades)
+        XCTAssertEqual(library.cards(for: casual).cardCount, 7)
+        XCTAssertEqual(library.pools(for: casual).map(\.name), ["Friday cards", "Trades"])
+        casual.poolIDs = []
+        XCTAssertEqual(library.cards(for: casual).cardCount, 16)
+        library.add(CollectionEntry(card: makeCard("Bear")))
+        XCTAssertEqual(library.availability(for: casual)["Bear"], Availability(owned: 1, missing: 0))
+        XCTAssertFalse(deck.canAdd(card("Elf"), owned: 5))
+        XCTAssertEqual(deck.problems, []) // any number of copies
+        XCTAssertEqual(deck.landCount, 17)
+        XCTAssertEqual(deck.missingCards, 18)
+
+        // Black and green have the most cards, but white and blue have the better ones.
+        var pool = (0..<15).map { card("Good \($0)", cost: $0 % 2 == 0 ? "{1}{W}" : "{1}{U}", identity: [], mv: Double($0 % 4 + 1), text: "Flying") }
+        pool += (0..<10).map { card("Kill \($0)", cost: "{W}", identity: ["W"], type: "Instant", mv: Double($0 % 3 + 2), text: "Destroy target creature.") }
+        pool += (0..<30).map { card("Dull \($0)", cost: $0 % 2 == 0 ? "{1}{B}" : "{1}{G}", identity: [], mv: Double($0 % 5 + 1)) }
+        let best = DeckHelper.colorOptions(for: .prerelease, in: pool)[0]
+        XCTAssertEqual(best.colors, [.white, .blue])
+        XCTAssertEqual([best.cards, best.creatures, best.removal], [25, 15, 10])
+        var friday = Deck(name: "Friday", format: .prerelease)
+        friday.chosenColors = ["W", "U"]
+        let full = DeckHelper(friday).filled(from: pool)
+        XCTAssertEqual(full.cardCount, 40)
+        XCTAssertEqual(full.landCount, 17)
+        // Nothing changes for a deck whose binder was deleted.
+        library.deleteLocation(library.locations[0].id)
+        XCTAssertEqual(library.cards(for: deck).cardCount, 17)
+    }
+
+    func testBuildingAroundACard() {
+        var deck = Deck(name: "Around", format: .casual)
+        let lord = card("Elf Lord", 3, mv: 2, text: "Other Elves you control get +1/+1.")
+        deck.add(lord)
+        var mine = [lord] + (0..<9).map { card("Aaa Bear \($0)", 4, type: "Creature — Bear", mv: 3) }
+        mine += (0..<9).map { card("Elf \($0)", 4, mv: 3) }
+        XCTAssertFalse(deck.isFocus("Elf Lord"))
+        deck.focusNames = ["Elf Lord"]
+        XCTAssertEqual(DeckHelper(deck).suggestions(from: mine).first?.reasons.first, "Works with Elf Lord: Elf cards")
+        XCTAssertEqual(DeckHelper.interests(of: lord, known: mine), ["Elf cards"])
+        let full = DeckHelper(deck).filled(from: mine)
+        XCTAssertEqual(full.cardCount, 60)
+        XCTAssertEqual(full.quantity(of: "Elf Lord"), 3)
+        XCTAssertGreaterThan(full.cards.filter { $0.name.hasPrefix("Elf ") }.count, full.cards.filter { $0.name.hasPrefix("Aaa") }.count)
+        deck.setQuantity(0, of: "Elf Lord")
+        XCTAssertEqual(deck.focusNames, [])
+    }
+
+    func testCardsThatOnlyLookUseful() {
+        func roles(_ text: String) -> Set<CardRole> { CardProfile(card("Test", type: "Instant", text: text)).roles }
+        XCTAssertEqual(roles("Whenever you draw your second card each turn, put a +1/+1 counter on this creature."), [])
+        XCTAssertEqual(roles("Whenever you draw a card, you gain 1 life."), [])
+        XCTAssertEqual(roles("You draw two cards and lose 2 life."), [.draw])
+        XCTAssertEqual(roles("Whenever you draw a card, you gain 1 life.\nWhen this enters, you draw a card."), [.draw])
+        XCTAssertEqual(roles("Target creature gets -4/-0 until end of turn."), [])
+        XCTAssertEqual(roles("Target creature gets -0/-3 until end of turn."), [.removal])
+        XCTAssertEqual(roles("Enchanted creature gets -3/-0."), [])
+        XCTAssertEqual(roles("Creatures your opponents control get -2/-0 until end of turn."), [])
+        XCTAssertEqual(roles("Creatures your opponents control get -2/-2 until end of turn."), [.boardWipe])
+        XCTAssertEqual(roles("Exile target instant, or sorcery card with lesser mana value from an opponent's graveyard."), [])
+        XCTAssertEqual(roles("Destroy target creature, then draw a card."), [.removal, .draw])
+    }
+
+    func testBoardWipes() {
+        func isWipe(_ text: String) -> Bool { CardProfile(card("Test", type: "Sorcery", text: text)).roles.contains(.boardWipe) }
+        for text in ["Destroy all creatures.", "Destroy all non-Dragon creatures.", "Destroy each nonland permanent with mana value 2 or less.",
+                     "When this creature enters, if you cast it from your hand, return all permanents to their owners' hands except for Giants, Wizards, and lands.",
+                     "Return each creature your opponents control with toughness 3 or less to its owner's hand.",
+                     "Test deals 2 damage to each opponent and each creature they control.", "Put X -1/-1 counters on each creature.",
+                     "Each non-Vampire creature gets -2/-2 until end of turn.", "Each player chooses a creature they control, then sacrifices the rest.",
+                     "Destroy target creature.\nOverload {2}{W}{W}"] {
+            XCTAssertTrue(isWipe(text), text)
+        }
+        for text in ["Destroy target creature.", "Exile all creature cards from all graveyards.", "Exile each creature you control. Return those cards to the battlefield.",
+                     "Put a +1/+1 counter on each creature you control.", "Return all creature cards from your graveyard to your hand.",
+                     "Test deals 2 damage to each opponent.", "Each creature you control gets +1/+1."] {
+            XCTAssertFalse(isWipe(text), text)
+        }
+    }
+
+    func testMatchups() {
+        func answers(_ text: String, type: String = "Instant") -> Set<Answer> { CardProfile(card("Test", type: type, text: text)).answers }
+        XCTAssertEqual(answers("Reach", type: "Creature — Spider"), [.blocksFlyers])
+        XCTAssertEqual(answers("Target creature gains flying.\nFlying"), [])
+        XCTAssertEqual(answers("Destroy target creature."), [.creatures, .anySize])
+        XCTAssertEqual(answers("Destroy target creature with power 3 or less."), [.creatures])
+        XCTAssertEqual(answers("Test deals 3 damage to any target."), [.creatures])
+        XCTAssertEqual(answers("Destroy target artifact or enchantment."), [.artifacts])
+        XCTAssertEqual(answers("Exile target nonland permanent."), [.creatures, .anySize, .artifacts])
+        XCTAssertEqual(answers("Exile target creature card from a graveyard."), [])
+        XCTAssertEqual(answers("Exile target enchantment, instant, or sorcery card with lesser mana value from a graveyard."), [])
+        XCTAssertEqual(answers("Return target creature card from your graveyard to your hand."), [.comesBack])
+
+        var deck = Deck(name: "Match", format: .standard)
+        for index in 0..<4 { deck.add(card("Spider \(index)", type: "Creature — Spider", mv: 2, text: "Reach"), copies: 4) }
+        deck.add(card("Wrath", type: "Sorcery", mv: 4, text: "Destroy all creatures."), copies: 2)
+        let matchups = Dictionary(uniqueKeysWithValues: DeckHelper(deck).matchups.map { ($0.threat, $0) })
+        XCTAssertEqual(matchups[.flying]?.status, .strong)
+        XCTAssertEqual(matchups[.flying]?.detail, "16 can block flyers, 2 can remove one")
+        XCTAssertEqual(matchups[.swarm]?.detail, "16 cheap blockers, 2 board wipes")
+        XCTAssertEqual(matchups[.artifacts]?.status, .weak)
+        XCTAssertEqual(matchups[.artifacts]?.detail, "None of your cards help.")
+        let naturalize = card("Naturalize", type: "Instant", text: "Destroy target artifact or enchantment.")
+        XCTAssertEqual(DeckHelper(deck).suggestions(from: [naturalize, card("Elf")], need: .against(.artifacts)).map(\.card.name), ["Naturalize"])
+    }
+
+    func testDeckFromBinder() {
+        var library = Library()
+        let id = library.addLocation(name: "Wolves", kind: .binder)
+        func keep(_ card: ScryfallCard, _ quantity: Int = 1, foil: Bool = false) {
+            library.add(CollectionEntry(card: card, quantity: quantity, finish: foil ? .foil : .nonfoil, locationID: id))
+        }
+        func scryfall(_ name: String, _ type: String, identity: [String]) -> ScryfallCard {
+            var card = makeCard(name, type: type)
+            card.legalities = ["standard": "legal", "commander": "legal"]
+            card.colorIdentity = identity
+            return card
+        }
+        keep(scryfall("Boss", "Legendary Creature — Wolf", identity: ["B", "G"]))
+        keep(scryfall("Helper", "Legendary Creature — Wolf", identity: ["G"])) // can't lead black cards
+        keep(scryfall("Knife", "Instant", identity: ["B"]))
+        keep(scryfall("Knife", "Instant", identity: ["B"]), foil: true)
+        keep(scryfall("Swamp", "Basic Land — Swamp", identity: ["B"]), 30)
+        library.add(CollectionEntry(card: makeCard("Elsewhere")))
+        let binder = library.location(id)!
+
+        XCTAssertEqual(library.likelyFormat(of: binder), .standard)
+        let deck = library.deck(from: binder, format: .commander)
+        XCTAssertEqual(deck.name, "Wolves")
+        XCTAssertEqual(deck.commanderName, "Boss")
+        XCTAssertEqual(deck.cards.map(\.quantity), [1, 1, 2])
+        XCTAssertEqual(deck.chosenBasics, ["Swamp": 30])
+        XCTAssertEqual(deck.cardCount, 34)
+        XCTAssertEqual(library.entries.cardCount, 35)
+        XCTAssertNil(library.deck(from: binder, format: .standard).commanderName)
+        XCTAssertEqual(library.deck(from: binder, format: .prerelease).poolIDs, [id])
+        keep(scryfall("Swamp", "Basic Land — Swamp", identity: ["B"]), 66)
+        XCTAssertEqual(library.likelyFormat(of: binder), .commander)
+    }
+
+    func testWhereabouts() {
+        var library = Library()
+        library.add(CollectionEntry(card: makeCard("Opt"), quantity: 2))
+        XCTAssertNil(library.whereabouts(of: "Opt"))
+        let wolves = library.addLocation(name: "Wolves", kind: .binder), trades = library.addLocation(name: "Trades", kind: .binder)
+        library.add(CollectionEntry(card: makeCard("Elf"), quantity: 3, locationID: wolves))
+        XCTAssertEqual(library.whereabouts(of: "Elf"), "Wolves")
+        library.add(CollectionEntry(card: makeCard("Opt"), quantity: 1, locationID: wolves))
+        library.add(CollectionEntry(card: makeCard("Opt", id: "other"), quantity: 4, locationID: trades))
+        XCTAssertEqual(library.whereabouts(of: "Opt"), "4 in Trades, 1 in Wolves, 2 loose")
+        XCTAssertNil(library.whereabouts(of: "Missing"))
+    }
+
+    func testCopyLimits() {
+        var deck = Deck(name: "Limits", format: .standard)
+        deck.add(card("Rats", 1, text: "A deck can have any number of cards named Rats."), copies: 20)
+        deck.add(card("Dwarves", 1, text: "A deck can have up to seven cards named Dwarves."), copies: 8)
+        deck.add(card("Elf"), copies: 4)
+        XCTAssertEqual(deck.problems.filter(\.isBroken).map(\.text), ["Too many copies: Dwarves."])
+    }
+
+    func testAvailability() {
+        var library = Library()
+        for (name, quantity) in [("Opt", 1), ("Elf", 4), ("Bear", 1)] {
+            library.add(CollectionEntry(card: makeCard(name), quantity: quantity))
+        }
+        let first = library.addDeck(Deck(name: "First", format: .casual, cards: [card("Opt"), card("Elf", 2), card("Bear", 3), card("Ring", usd: "2")]))
+        library.addDeck(Deck(name: "First", format: .casual, cards: [card("Opt"), card("Elf", 2)]))
+        XCTAssertEqual(library.decks.map(\.name), ["First", "First 2"])
+        let deck = library.deck(first)!
+        XCTAssertEqual(library.availability(for: deck), [
+            "Opt": Availability(owned: 1, missing: 0),
+            "Elf": Availability(owned: 4, missing: 0),
+            "Bear": Availability(owned: 1, missing: 2),
+            "Ring": Availability(owned: 0, missing: 1),
+        ])
+        XCTAssertEqual(library.shoppingText(for: deck), "2 Bear\n1 Ring\n24 Forest\n")
+        XCTAssertEqual(deck.cards.last?.price(in: .usd), 2)
+    }
+
+    func testListCanBeReadAgain() throws {
+        var deck = Deck(name: "List", format: .commander, cards: [card("Elf"), card("Smaug // Spew Flame", type: "Creature // Sorcery")])
+        deck.lead(with: card("Leader", type: "Legendary Creature — Elf"))
+        XCTAssertEqual(deck.listText, "Commander\n1 Leader\n\nDeck\n1 Elf\n1 Smaug // Spew Flame\n37 Forest\n")
+        let rows = try CollectionImporter.parse(Data(deck.listText.utf8)).rows
+        XCTAssertEqual(rows.map(\.name), ["Leader", "Elf", "Smaug // Spew Flame", "Forest"])
+    }
+
+    func testOldDecksBecomeLists() throws {
+        // A file from version 1.7, which has no deck lists.
+        var old = Library()
+        let place = old.addLocation(name: "Burn", kind: .deck)
+        let binder = old.addLocation(name: "Trades", kind: .binder)
+        old.add(CollectionEntry(card: makeCard("Bolt"), quantity: 3, locationID: place))
+        old.add(CollectionEntry(card: makeCard("Mountain", type: "Basic Land — Mountain"), quantity: 20, locationID: place))
+        old.add(CollectionEntry(card: makeCard("Opt"), locationID: binder))
+        var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(old)) as! [String: Any]
+        json["decks"] = nil
+        var library = try XCTUnwrap(CollectionFile.backup(from: JSONSerialization.data(withJSONObject: json)))
+        library.convertDeckLocations()
+        XCTAssertEqual(library.locations.map(\.name), ["Trades"])
+        XCTAssertEqual(library.entries.cardCount, 24)
+        XCTAssertEqual(library.decks.map(\.name), ["Burn"])
+        XCTAssertEqual(library.decks[0].cards.map(\.quantity), [3])
+        XCTAssertEqual(library.decks[0].chosenBasics, ["Mountain": 20])
+        XCTAssertEqual(CollectionFile.backup(from: Data(CollectionExporter.backup(library).utf8)), library)
+        XCTAssertNil(CollectionFile.backup(from: Data("Quantity,Name\n1,Opt".utf8)))
+    }
+
+    func testSearchLimits() {
+        var deck = Deck(name: "Search", format: .commander)
+        XCTAssertEqual(ScryfallClient.limits(for: deck), ["legal:commander"])
+        deck.lead(with: card("Leader", identity: ["B", "G"], type: "Legendary Creature — Elf"))
+        XCTAssertEqual(ScryfallClient.limits(for: deck), ["legal:commander", "id<=bg"])
+        XCTAssertEqual(ScryfallClient.limits(for: nil), [])
+    }
+
+    func testFactsArriveWithPrices() {
+        var library = Library(entries: [CollectionEntry(card: makeCard("Opt"))])
+        library.addDeck(Deck(name: "Deck", format: .standard, cards: [DeckCard(makeCard("Opt"))]))
+        XCTAssertNil(library.entries[0].facts)
+        XCTAssertTrue(library.decks[0].problems.contains { $0.text.contains("haven't been checked") })
+        var fresh = makeCard("Opt")
+        fresh.legalities = ["standard": "legal", "modern": "legal", "commander": "banned"]
+        library.updatePrices(from: [fresh])
+        XCTAssertEqual(library.entries[0].facts?.legalIn, ["standard"])
+        XCTAssertEqual(library.decks[0].cards[0].facts?.legalIn, ["standard"])
+    }
+}

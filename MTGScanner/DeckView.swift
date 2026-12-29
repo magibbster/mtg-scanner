@@ -1,0 +1,463 @@
+import MTGCore
+import SwiftUI
+
+/// One deck list: its cards, whether the user has them, and the basic lands it needs.
+struct DeckView: View {
+    let id: UUID
+
+    private enum Sheet: Identifiable {
+        case add(DeckSection?), commander, suggest, balance, settings, card(String), share(URL)
+        var id: String {
+            switch self {
+            case .add(let section): "add \(section?.rawValue ?? "")"
+            case .commander: "commander"
+            case .suggest: "suggest"
+            case .balance: "balance"
+            case .settings: "settings"
+            case .card(let name): "card \(name)"
+            case .share(let url): "share \(url)"
+            }
+        }
+    }
+
+    @Environment(CollectionStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("currency") private var currency = Currency.usd
+    @State private var sheet: Sheet?
+    @State private var confirmingDelete = false
+
+    var body: some View {
+        if let deck = store.library.deck(id) {
+            let available = store.library.availability(for: deck)
+            List {
+                summary(deck, available)
+                if deck.format == .commander { commander(deck, available) }
+                if deck.format == .prerelease || !store.locations.isEmpty { pool(deck) }
+                Section("Deck help") {
+                    Button("Suggest cards", systemImage: "wand.and.stars") { sheet = .suggest }
+                    Button("Check the balance", systemImage: "scalemass") { sheet = .balance }
+                }
+                ForEach(deck.sections) { group in
+                    Section("\(group.section.rawValue) (\(group.count))") {
+                        ForEach(group.cards) { row($0, available[$0.name]) }
+                        addButton(group.section)
+                    }
+                }
+                addSection(deck)
+                BasicLandsSection(deck: deck)
+            }
+            .navigationTitle(deck.name)
+            .toolbar { toolbar(deck) }
+            .sheet(item: $sheet) { sheet in
+                switch sheet {
+                case .add(let section): AddToDeckView(deckID: id, section: section)
+                case .commander: CommanderPicker(deckID: id)
+                case .suggest: SuggestionsView(deckID: id)
+                case .balance: DeckBalanceView(deckID: id)
+                case .settings: DeckSettingsView(deck: deck)
+                case .card(let name): DeckCardView(deckID: id, name: name)
+                case .share(let url): ShareSheet(url: url).presentationDetents([.medium, .large]).ignoresSafeArea()
+                }
+            }
+            .confirmationDialog("Delete \(deck.name)?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                Button("Delete deck", role: .destructive) {
+                    dismiss()
+                    store.edit { $0.deleteDeck(id) }
+                }
+            } message: {
+                Text("Your cards stay in your collection.")
+            }
+        } else {
+            ContentUnavailableView("This deck was deleted", systemImage: "rectangle.stack")
+        }
+    }
+
+    private func summary(_ deck: Deck, _ available: [String: Availability]) -> some View {
+        let missing = deck.cards.reduce(0) { $0 + (available[$1.name]?.missing ?? 0) }
+        let cost = deck.cards.reduce(Decimal(0)) { $0 + ($1.price(in: currency) ?? 0) * Decimal(available[$1.name]?.missing ?? 0) }
+        return Section {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(deck.cardCount) of \(deck.format.size) cards").font(.title2.bold())
+                Text("\(deck.format.rawValue), \(deck.landCount) lands").foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            DeckColorPicker(deck: deck)
+            if deck.missingCards > 0 {
+                Label(deck.format == .prerelease ? "\(cardCountText(deck.missingCards)) short. The event needs at least 40."
+                        : "\(deck.missingCards) fewer than the usual \(deck.format.size). That's fine if your group allows it.",
+                      systemImage: "exclamationmark.circle.fill")
+                    .foregroundStyle(.orange)
+            }
+            if missing > 0 {
+                Label("Need \(cardCountText(missing)), about \(cost.formatted(.currency(code: currency.rawValue)))", systemImage: "cart")
+            } else if !deck.cards.isEmpty {
+                Label("You have every card but the basic lands", systemImage: "checkmark.circle").foregroundStyle(.green)
+            }
+            ForEach(deck.problems, id: \.self) { problem in
+                Label(problem.text, systemImage: problem.isBroken ? "exclamationmark.triangle.fill" : "info.circle")
+                    .foregroundStyle(problem.isBroken ? .red : .secondary)
+            }
+        }
+    }
+
+    private func commander(_ deck: Deck, _ available: [String: Availability]) -> some View {
+        Section("Commander") {
+            if let commander = deck.commander { row(commander, available[commander.name]) }
+            Button(deck.commander == nil ? "Choose a commander" : "Change commander") { sheet = .commander }
+        }
+    }
+
+    /// Which cards to build from.
+    private func pool(_ deck: Deck) -> some View {
+        let pools = store.library.pools(for: deck).sortedByName
+        return Section {
+            NavigationLink { DeckBindersView(deckID: id) } label: {
+                LabeledContent("Use cards from", value: pools.isEmpty ? "All my cards" : pools.map(\.name).formatted())
+            }
+            LabeledContent("Cards to choose from", value: "\(store.library.cards(for: deck).cardCount)")
+            if deck.format == .prerelease, let pool = pools.first {
+                Button("Scan the cards you opened", systemImage: "camera.viewfinder") {
+                    store.scanDestination = pool.id
+                    store.tab = .scan
+                }
+            }
+        } header: {
+            Text("Your cards")
+        } footer: {
+            Text(pools.isEmpty ? "Choose one or more binders to build only from the cards in them."
+                : deck.format == .prerelease ? "Only these cards can go in the deck. Scan everything you opened, then tap Suggest cards."
+                : "Only these cards are offered and suggested.")
+        }
+    }
+
+    private func addButton(_ section: DeckSection) -> some View {
+        Button("Add \(section.rawValue.lowercased())", systemImage: "plus") { sheet = .add(section) }
+    }
+
+    /// Links for the types that the deck has no cards of yet.
+    private func addSection(_ deck: Deck) -> some View {
+        let present = Set(deck.sections.map(\.section))
+        return Section("Add cards") {
+            Button("Add any cards", systemImage: "plus") { sheet = .add(nil) }
+            ForEach(DeckSection.allCases.filter { !present.contains($0) && $0 != .other }, id: \.self) { addButton($0) }
+        }
+    }
+
+    private func row(_ card: DeckCard, _ available: Availability?) -> some View {
+        Button { sheet = .card(card.name) } label: {
+            DeckCardRow(card: card, available: available, currency: currency, binder: store.library.whereabouts(of: card.name),
+                        isFocus: store.library.deck(id)?.focusNames?.contains(card.name) == true)
+        }
+        .foregroundStyle(.primary)
+        .swipeActions {
+            Button("Remove") { store.edit { $0.updateDeck(id) { $0.setQuantity(0, of: card.name) } } }.tint(.red)
+        }
+    }
+
+    @ToolbarContentBuilder private func toolbar(_ deck: Deck) -> some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Menu {
+                Button("Name and format…", systemImage: "pencil") { sheet = .settings }
+                Button("Export deck list…", systemImage: "square.and.arrow.up") { share(deck.listText, as: deck.name) }
+                Button("Export shopping list…", systemImage: "cart") {
+                    share(store.library.shoppingText(for: deck), as: "\(deck.name) shopping list")
+                }
+                Button("Duplicate", systemImage: "plus.square.on.square") { store.edit { _ = $0.addDeck(deck) } }
+                Button("Delete…", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+            } label: {
+                Label("More", systemImage: "ellipsis.circle")
+            }
+        }
+    }
+
+    private func share(_ text: String, as title: String) {
+        do {
+            sheet = .share(try ExportedFile.write(text, title: title, format: .decklist))
+        } catch {
+            store.errorMessage = "The file couldn't be created. \(error.localizedDescription)"
+        }
+    }
+}
+
+struct DeckCardRow: View {
+    let card: DeckCard
+    let available: Availability?
+    let currency: Currency
+    /// Where the user's copies are.
+    var binder: String?
+    /// Whether the deck is built around it.
+    var isFocus = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            CardThumbnail(url: card.smallImage)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(card.name).font(.headline)
+                    if isFocus { Image(systemName: "star.fill").font(.caption).foregroundStyle(.yellow).accessibilityLabel("Built around this card") }
+                }
+                HStack(spacing: 6) {
+                    ColorDots(colors: card.shownColors)
+                    Text(card.typeLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if let available { AvailabilityLabel(available: available).font(.caption).labelStyle(CompactLabelStyle()) }
+                if let binder { BinderLabel(text: binder) }
+            }
+            Spacer(minLength: 0)
+            VStack(alignment: .trailing, spacing: 2) {
+                if card.quantity > 1 { Text("×\(card.quantity)").font(.headline) }
+                if let missing = available?.missing, missing > 0 {
+                    PriceText(price: card.price(in: currency), currency: currency).font(.subheadline)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct AvailabilityLabel: View {
+    let available: Availability
+
+    var body: some View {
+        if available.missing > 0 {
+            Label(available.owned > 0 ? "Need \(available.missing) more" : "Need it", systemImage: "cart").foregroundStyle(.orange)
+        } else {
+            Label("Have it", systemImage: "checkmark").foregroundStyle(.green)
+        }
+    }
+}
+
+private struct BasicLandsSection: View {
+    let deck: Deck
+    @Environment(CollectionStore.self) private var store
+
+    var body: some View {
+        Section {
+            Toggle("Work out lands for me", isOn: Binding(get: { deck.chosenBasics == nil }, set: { isAutomatic in
+                // Start from what was worked out.
+                let current = Dictionary(uniqueKeysWithValues: deck.basics.map { ($0.land.rawValue, $0.count) })
+                edit { $0.chosenBasics = isAutomatic ? nil : current }
+            }))
+            if let chosen = deck.chosenBasics {
+                ForEach(BasicLand.allCases, id: \.self) { land in
+                    let count = chosen[land.rawValue] ?? 0
+                    Stepper("\(count) \(land.rawValue)", value: Binding(get: { count }, set: { value in
+                        edit { $0.chosenBasics?[land.rawValue] = value }
+                    }), in: 0...99)
+                }
+            } else if deck.basics.isEmpty {
+                Text("Add some cards to see which lands you need.").foregroundStyle(.secondary)
+            } else {
+                ForEach(deck.basics) { basic in
+                    LabeledContent(basic.land.rawValue, value: "\(basic.count)")
+                }
+            }
+        } header: {
+            Text("Basic lands (\(deck.basics.reduce(0) { $0 + $1.count }))")
+        } footer: {
+            Text("You don't need to scan basic lands. These are the ones to have ready, and they're included when you export the deck.")
+        }
+    }
+
+    private func edit(_ change: (inout Deck) -> Void) { store.edit { $0.updateDeck(deck.id, change) } }
+}
+
+/// One card of a deck, with its number of copies.
+private struct DeckCardView: View {
+    let deckID: UUID
+    let name: String
+
+    @Environment(CollectionStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("currency") private var currency = Currency.usd
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let deck = store.library.deck(deckID), let card = deck.cards.first(where: { $0.name == name }) {
+                    Section {
+                        AsyncImage(url: card.normalImage) { $0.resizable().scaledToFit() } placeholder: {
+                            RoundedRectangle(cornerRadius: 12).fill(.quaternary).aspectRatio(63 / 88, contentMode: .fit)
+                        }
+                        .frame(maxWidth: 260)
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
+                        .accessibilityLabel("Picture of \(card.name)")
+                    }
+                    Section {
+                        let available = store.library.availability(for: deck)[name]
+                        let usable = store.library.cards(for: deck).filter { $0.name == name }.cardCount
+                        Stepper("In this deck: \(card.quantity)",
+                                onIncrement: deck.canAdd(card, owned: usable) ? { edit { $0.setQuantity(card.quantity + 1, of: name) } } : nil,
+                                onDecrement: card.quantity > 1 ? { edit { $0.setQuantity(card.quantity - 1, of: name) } } : nil)
+                        if let available {
+                            LabeledContent("You own", value: "\(available.owned)")
+                            AvailabilityLabel(available: available)
+                        }
+                        if let binder = store.library.whereabouts(of: name) { LabeledContent("Kept in", value: binder) }
+                        LabeledContent("Price") { PriceText(price: card.price(in: currency), currency: currency) }
+                        if let url = card.scryfallURI { Link("View on Scryfall", destination: url) }
+                    }
+                    if deck.commander?.name != name && !card.isLand {
+                        let interests = DeckHelper.interests(of: card, known: store.entries.map { DeckCard($0) })
+                        Section {
+                            Toggle("Build around this card", isOn: Binding(get: { deck.isFocus(name) }, set: { isOn in
+                                edit { deck in
+                                    var names = deck.focusNames ?? []
+                                    if isOn { names.insert(name) } else { names.remove(name) }
+                                    deck.focusNames = names
+                                }
+                            }))
+                        } footer: {
+                            Text(interests.isEmpty ? "Nothing on this card asks for a certain kind of card, so this changes little."
+                                : "Suggestions will favor cards that work with it: \(interests.formatted()).")
+                        }
+                    }
+                    Section {
+                        if deck.format == .commander, deck.commanderName != name, card.facts?.canBeCommander == true {
+                            Button("Make this the commander") { edit { $0.lead(with: card) } }
+                        }
+                        Button("Remove from deck", role: .destructive) {
+                            dismiss()
+                            edit { $0.setQuantity(0, of: name) }
+                        }
+                    }
+                }
+            }
+            .navigationTitle(name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+    }
+
+    private func edit(_ change: (inout Deck) -> Void) { store.edit { $0.updateDeck(deckID, change) } }
+}
+
+/// Makes a deck, or changes the name and format of one.
+struct DeckSettingsView: View {
+    var deck: Deck?
+    /// A binder whose cards go into the new deck.
+    var binder: Location?
+    var onCreated: (UUID) -> Void = { _ in }
+
+    @Environment(CollectionStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var format = DeckFormat.commander
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Deck name", text: $name)
+                } footer: {
+                    if let binder {
+                        Text("All \(cardCountText(store.library.entries(in: binder.id).cardCount)) in \(binder.name) go on the deck list. The cards stay in the binder.")
+                    }
+                }
+                Section("Format") {
+                    ForEach(DeckFormat.allCases, id: \.self) { choice in
+                        Button { format = choice } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(choice.rawValue)
+                                    Text(choice.explanation).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "checkmark").foregroundStyle(.tint).opacity(format == choice ? 1 : 0)
+                            }
+                        }
+                        .foregroundStyle(.primary)
+                        .accessibilityLabel(choice.rawValue)
+                        .accessibilityHint(choice.explanation)
+                        .accessibilityAddTraits(format == choice ? .isSelected : [])
+                    }
+                }
+            }
+            .navigationTitle(deck == nil ? "New deck" : "Name and format")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button(deck == nil ? "Create" : "Save") { save() } }
+            }
+            .onAppear {
+                if let deck {
+                    name = deck.name
+                    format = deck.format
+                } else if let binder {
+                    name = binder.name
+                    format = store.library.likelyFormat(of: binder)
+                }
+            }
+        }
+    }
+
+    private func save() {
+        dismiss()
+        if let deck {
+            store.edit {
+                $0.updateDeck(deck.id) { $0.name = name; $0.format = format }
+                $0.addPool(for: deck.id)
+            }
+        } else {
+            if let binder {
+                return onCreated(store.edit {
+                    var deck = $0.deck(from: binder, format: format)
+                    deck.name = name
+                    return $0.addDeck(deck)
+                })
+            }
+            let isUnnamed = name.trimmingCharacters(in: .whitespaces).isEmpty
+            onCreated(store.edit {
+                let id = $0.addDeck(Deck(name: isUnnamed && format == .prerelease ? "Prerelease" : name, format: format))
+                $0.addPool(for: id)
+                return id
+            })
+        }
+    }
+}
+
+/// Chooses the binders a deck is built from.
+private struct DeckBindersView: View {
+    let deckID: UUID
+    @Environment(CollectionStore.self) private var store
+
+    var body: some View {
+        List {
+            if let deck = store.library.deck(deckID) {
+                let chosen = Set(store.library.pools(for: deck).map(\.id))
+                Section {
+                    row("All my cards", count: store.entries.cardCount, isOn: chosen.isEmpty) { [] }
+                }
+                Section {
+                    ForEach(store.locations.sortedByName) { binder in
+                        row(binder.name, count: store.library.entries(in: binder.id).cardCount, isOn: chosen.contains(binder.id)) {
+                            chosen.symmetricDifference([binder.id])
+                        }
+                    }
+                } header: {
+                    Text("Binders")
+                } footer: {
+                    Text("Choose as many as you like. Cards already in the deck stay there.")
+                }
+            }
+        }
+        .navigationTitle("Use cards from")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func row(_ name: String, count: Int, isOn: Bool, choose: @escaping () -> Set<UUID>) -> some View {
+        Button {
+            store.edit { $0.updateDeck(deckID) { $0.poolIDs = choose() } }
+        } label: {
+            HStack {
+                Text(name)
+                Spacer()
+                Text(cardCountText(count)).foregroundStyle(.secondary)
+                Image(systemName: "checkmark").foregroundStyle(.tint).opacity(isOn ? 1 : 0).accessibilityHidden(true)
+            }
+        }
+        .foregroundStyle(.primary)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
