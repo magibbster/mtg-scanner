@@ -36,9 +36,10 @@ final class MTGScannerUITests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
     }
 
-    /// Unlike `isHittable`, works for rows that a list has scrolled away.
+    /// Unlike `isHittable` and `frame`, doesn't fail the test if the element disappears while it's being checked.
     private func isOnScreen(_ element: XCUIElement) -> Bool {
-        element.exists && !element.frame.isEmpty && app.frame.contains(element.frame)
+        guard let frame = try? element.snapshot().frame else { return false }
+        return !frame.isEmpty && app.frame.contains(frame)
     }
 
     func testMovingCardsBetweenBinders() {
@@ -201,6 +202,8 @@ final class MTGScannerUITests: XCTestCase {
         tap(app.buttons["Add Attercop"])
         if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap() }
         tap(app.buttons["Done"])
+        // The sheet has the same title as the row below, until it's gone.
+        XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 5))
         for _ in 0..<4 where !isOnScreen(text(containing: "30 of 60 cards")) { app.swipeDown() }
         XCTAssertTrue(text(containing: "Need 1 card").exists)
         screenshot("29 Deck")
