@@ -31,6 +31,7 @@ struct AboutView: View {
                     Text("Check the balance counts protection in Commander decks: cards that keep your commander and best creatures safe.")
                     Text("Tap a heading in a deck, such as Creatures, to hide or show its cards.")
                     Text("Open a card in a deck, then swipe left or right for the next one.")
+                    Text("Select several cards in a deck to remove them, move them to a binder, or keep them out of swaps. You can also clear a whole deck.")
                 }
 
                 Section("How to") {
@@ -57,6 +58,8 @@ struct AboutView: View {
                         For help, tap Suggest cards. It looks at what the deck lacks and explains each pick. “Fill the deck from my cards” makes a whole deck you can then change. Check the balance shows what to improve.
 
                         To improve a deck, tap Suggest swaps. If you'd rather not lose a card, tap “Keep my card” and it won't be picked again.
+
+                        To change several cards, press and hold one and choose Select. Remove takes them out of the deck, Move puts the copies the deck uses in a binder, and Keep stops Suggest swaps from picking them.
 
                         To build the deck around a card, tap it in the deck and turn on “Build around this card”.
 

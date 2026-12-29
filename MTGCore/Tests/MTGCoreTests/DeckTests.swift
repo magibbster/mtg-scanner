@@ -314,6 +314,17 @@ final class DeckTests: XCTestCase {
         let saved = try JSONDecoder().decode(Deck.self, from: JSONEncoder().encode(deck))
         XCTAssertTrue(saved.isClosed(.creatures))
         XCTAssertFalse(saved.isClosed(.spells))
+
+        deck.poolIDs = [UUID()]
+        deck.keptNames = ["Abe"]
+        let pools = deck.poolIDs
+        deck.clear()
+        XCTAssertEqual(deck.cards, [])
+        XCTAssertNil(deck.commanderName)
+        XCTAssertNil(deck.keptNames)
+        XCTAssertEqual(deck.name, "Test")
+        XCTAssertEqual(deck.format, .commander)
+        XCTAssertEqual(deck.poolIDs, pools)
     }
 
     func testBoardWipes() {

@@ -233,6 +233,23 @@ final class MTGScannerUITests: XCTestCase {
         tap(app.buttons["More"])
         tap(app.buttons["Expand all"])
 
+        // Selecting, and clearing a copy of the deck.
+        tap(app.buttons["More"])
+        tap(app.buttons["Select cards"])
+        XCTAssertTrue(text(containing: "0 selected").waitForExistence(timeout: 5))
+        tap(text(containing: "Attercop"))
+        XCTAssertTrue(text(containing: "1 selected").waitForExistence(timeout: 5))
+        screenshot("54 Selecting in a deck")
+        tap(app.buttons["Remove"])
+        XCTAssertTrue(app.buttons["Remove 1 card"].waitForExistence(timeout: 5))
+        screenshot("55 Removing")
+        // Tapping outside closes the question without removing anything.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        XCTAssertTrue(app.buttons["Remove 1 card"].waitForNonExistence(timeout: 5))
+        tap(app.buttons["Done"])
+        XCTAssertTrue(app.buttons["More"].waitForExistence(timeout: 5))
+        XCTAssertTrue(text(containing: "30 of 60 cards").waitForExistence(timeout: 5))
+
         tap(app.buttons["Suggest swaps"])
         XCTAssertTrue(text(containing: "None of your other cards").waitForExistence(timeout: 10))
         app.switches["Include cards to buy"].switches.firstMatch.tap()
@@ -281,8 +298,18 @@ final class MTGScannerUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 5))
         screenshot("36 Filled")
         tap(app.buttons["Undo"])
-        XCTAssertTrue(app.buttons["Fill the deck from my cards"].waitForExistence(timeout: 5))
+        tap(app.buttons["Fill the deck from my cards"])
+        XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 5))
         tap(app.buttons["Done"])
+        XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 5))
+
+        XCTAssertTrue(app.buttons["Suggest swaps"].exists)
+        tap(app.buttons["More"])
+        tap(app.buttons["Clear deck…"])
+        XCTAssertTrue(app.buttons["Clear deck"].waitForExistence(timeout: 5))
+        screenshot("56 Clearing a deck")
+        tap(app.buttons["Clear deck"])
+        XCTAssertTrue(app.buttons["Suggest swaps"].waitForNonExistence(timeout: 5)) // only shown if there are cards
 
         // The sample binder is empty.
         tap(text(containing: "All my cards"))

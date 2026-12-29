@@ -268,6 +268,16 @@ public struct Deck: Codable, Hashable, Identifiable, Sendable {
         }
     }
 
+    /// Takes out every card, with the choices that were about them. The name, format and binders stay.
+    public mutating func clear() {
+        cards = []
+        commanderName = nil
+        focusNames = nil
+        keptNames = nil
+        chosenBasics = nil
+        chosenColors = nil
+    }
+
     /// Makes this card the commander, adding it if needed.
     public mutating func lead(with card: DeckCard) {
         if quantity(of: card.name) == 0 { add(card) }
