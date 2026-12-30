@@ -227,8 +227,12 @@ final class MTGScannerUITests: XCTestCase {
         tap(app.buttons["More"])
         tap(app.buttons["Collapse all"])
         XCTAssertTrue(text(containing: "Llanowar Elves").waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Creatures (5)"].exists)
+        // Lists may report headings as text, in capitals.
+        let heading = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'creatures (5)'")).firstMatch
+        XCTAssertTrue(heading.exists)
         screenshot("52 Collapsed")
+        heading.tap()
+        XCTAssertTrue(text(containing: "Llanowar Elves").waitForExistence(timeout: 5))
         tap(app.buttons["More"])
         tap(app.buttons["Expand all"])
 
@@ -247,7 +251,8 @@ final class MTGScannerUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Remove 1 card"].waitForNonExistence(timeout: 5))
         tap(app.buttons["Done"])
         XCTAssertTrue(app.buttons["More"].waitForExistence(timeout: 5))
-        XCTAssertTrue(text(containing: "30 of 60 cards").waitForExistence(timeout: 5))
+        for _ in 0..<4 where !isOnScreen(text(containing: "30 of 60 cards")) { app.swipeDown() }
+        XCTAssertTrue(text(containing: "30 of 60 cards").exists)
 
         tap(app.buttons["Suggest swaps"])
         XCTAssertTrue(text(containing: "None of your other cards").waitForExistence(timeout: 10))
