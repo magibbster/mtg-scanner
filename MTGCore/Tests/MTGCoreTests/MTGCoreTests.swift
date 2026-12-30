@@ -279,6 +279,21 @@ final class CollectionTests: XCTestCase {
         XCTAssertEqual(names { $0.sort = .manaValue }, ["Zap", "Bolt", "Æther"])
     }
 
+    func testCommandersFirst() {
+        let entries = ["Bear", "Zur", "Ant", "Arwen"].map { name -> CollectionEntry in
+            var card = makeCard(name, type: ["Zur", "Arwen"].contains(name) ? "Legendary Creature — Elf" : "Creature — Elf")
+            card.legalities = ["commander": "legal"]
+            card.colorIdentity = []
+            return CollectionEntry(card: card)
+        }
+        var query = CollectionQuery()
+        query.sort = .commander
+        query.ascending = SortField.commander.defaultAscending
+        XCTAssertEqual(query.apply(to: entries, currency: .usd).map(\.name), ["Arwen", "Zur", "Ant", "Bear"])
+        query.ascending = false
+        XCTAssertEqual(query.apply(to: entries, currency: .usd).map(\.name), ["Zur", "Arwen", "Bear", "Ant"])
+    }
+
     func testFilters() {
         XCTAssertEqual(names { $0.colors = [.red] }, ["Zap", "Bolt"])
         XCTAssertEqual(names { $0.colors = [.green]; $0.includeColorless = true }, ["Æther", "Bolt"])

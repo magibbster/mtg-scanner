@@ -27,6 +27,14 @@ struct SwapsView: View {
     @State private var swaps: [Swap]?
     /// The deck before each swap.
     @State private var history: [Deck] = []
+    @State private var gaps: [CardNeed] = []
+    @State private var comparison: SwapComparison?
+    @State private var shopping: ShoppingFor?
+
+    private struct ShoppingFor: Identifiable {
+        let need: CardNeed
+        var id: CardNeed { need }
+    }
 
     var body: some View {
         NavigationStack {
@@ -49,12 +57,15 @@ struct SwapsView: View {
                             }
                         }
                         results(deck)
+                        unfixed(deck)
                         kept(deck)
                     }
                 }
                 .navigationTitle("Suggested swaps")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+                .sheet(item: $comparison) { SwapComparisonView(comparison: $0) }
+                .sheet(item: $shopping) { SuggestionsView(deckID: deckID, need: $0.need, startsWithCardsToBuy: true) }
                 .task(id: Request(deck: deck, shop: shop.map(\.name))) { await findSwaps(deck) }
                 .task(id: ShopRequest(isOn: includesShop, maxPrice: maxPrice)) { await goShopping(deck) }
             }
@@ -79,8 +90,8 @@ struct SwapsView: View {
         if let swaps, !isShopping {
             ForEach(swaps) { swap in
                 Section {
-                    row("Take out", swap.out, swap.copies, [swap.outReason])
-                    row("Put in", swap.card, swap.copies, swap.reasons, isOwned: swap.isOwned)
+                    SwapRow(side: .out(swap)) { comparison = SwapComparison(swap: swap, showsNew: false) }
+                    SwapRow(side: .new(swap)) { comparison = SwapComparison(swap: swap, showsNew: true) }
                     HStack {
                         Button("Swap") {
                             history.append(deck)
@@ -109,27 +120,33 @@ struct SwapsView: View {
         }
     }
 
-    private func row(_ title: String, _ card: DeckCard, _ copies: Int, _ reasons: [String], isOwned: Bool = true) -> some View {
-        HStack(spacing: 12) {
-            CardThumbnail(url: card.smallImage)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(copies > 1 ? "\(title) ×\(copies)" : title).font(.caption.bold()).foregroundStyle(.secondary)
-                Text(card.name).font(.headline)
-                HStack(spacing: 6) {
-                    ColorDots(colors: card.shownColors)
-                    Text("Cost \(Int(card.manaValue))")
-                    if !isOwned { PriceText(price: card.price(in: currency), currency: currency) }
+    /// What the swaps don't help with, usually because the user doesn't own a good enough card.
+    @ViewBuilder private func unfixed(_ deck: Deck) -> some View {
+        if swaps != nil, !isShopping, !gaps.isEmpty {
+            Section {
+                ForEach(gaps, id: \.self) { need in
+                    HStack {
+                        Text(need.label)
+                        Spacer()
+                        if deck.format != .prerelease {
+                            Button("See cards to buy") {
+                                // Undoing an earlier swap would also undo what's added there.
+                                history = []
+                                store.edit { $0.updateDeck(deckID) { $0.usesOnlyOwnedCards = false } }
+                                shopping = ShoppingFor(need: need)
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("See cards to buy: \(need.label)")
+                        }
+                    }
                 }
-                .font(.caption).foregroundStyle(.secondary)
-                if !isOwned {
-                    Label("Need to buy", systemImage: "cart").font(.caption).labelStyle(CompactLabelStyle()).foregroundStyle(.orange)
-                } else if let binder = store.library.whereabouts(of: card.name) {
-                    BinderLabel(text: binder)
-                }
-                ForEach(reasons, id: \.self) { Text($0).font(.caption) }
+            } header: {
+                Text("Still low or weak")
+            } footer: {
+                Text(includesShop ? "None of the swaps above help with these. A better card may cost more than your highest price."
+                    : "None of the swaps above help with these. Usually that means you don't have a good enough card.")
             }
         }
-        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder private func kept(_ deck: Deck) -> some View {
@@ -156,9 +173,13 @@ struct SwapsView: View {
         // Cards owned but kept in other binders aren't for sale.
         let names = Set(store.entries.map(\.name))
         let shop = self.shop.filter { !names.contains($0.name) }
-        let result = await Task.detached { DeckHelper(deck).swaps(from: mine, toBuy: shop) }.value
+        let result = await Task.detached {
+            let helper = DeckHelper(deck)
+            let swaps = helper.swaps(from: mine, toBuy: shop)
+            return (swaps, helper.gaps(after: swaps))
+        }.value
         guard !Task.isCancelled else { return }
-        swaps = result
+        (swaps, gaps) = result
     }
 
     private func goShopping(_ deck: Deck) async {
@@ -192,5 +213,195 @@ struct PricePicker: View {
                 Text(price == 0 ? "Any" : price.formatted(.currency(code: currency.rawValue).precision(.fractionLength(0)))).tag(price)
             }
         }
+    }
+}
+
+/// One of the two cards of a swap.
+struct SwapSide {
+    var title: String
+    var card: DeckCard
+    var copies: Int
+    var reasons: [String]
+    var isOwned: Bool
+
+    static func out(_ swap: Swap) -> SwapSide {
+        SwapSide(title: "Take out", card: swap.out, copies: swap.copies, reasons: [swap.outReason], isOwned: true)
+    }
+    static func new(_ swap: Swap) -> SwapSide {
+        SwapSide(title: "Put in", card: swap.card, copies: swap.copies, reasons: swap.reasons, isOwned: swap.isOwned)
+    }
+}
+
+/// A card of a swap, with the reason. Tapping it shows it bigger.
+struct SwapRow: View {
+    let side: SwapSide
+    let onTap: () -> Void
+
+    @Environment(CollectionStore.self) private var store
+    @AppStorage("currency") private var currency = Currency.usd
+
+    var body: some View {
+        let card = side.card
+        Button(action: onTap) {
+            HStack(spacing: 12) {
+                CardThumbnail(url: card.smallImage)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(side.copies > 1 ? "\(side.title) ×\(side.copies)" : side.title).font(.caption.bold()).foregroundStyle(.secondary)
+                    Text(card.name).font(.headline)
+                    HStack(spacing: 6) {
+                        ColorDots(colors: card.shownColors)
+                        Text("Cost \(Int(card.manaValue))")
+                        if !side.isOwned { PriceText(price: card.price(in: currency), currency: currency) }
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    if !side.isOwned {
+                        Label("Need to buy", systemImage: "cart").font(.caption).labelStyle(CompactLabelStyle()).foregroundStyle(.orange)
+                    } else if let binder = store.library.whereabouts(of: card.name) {
+                        BinderLabel(text: binder)
+                    }
+                    ForEach(side.reasons, id: \.self) { Text($0).font(.caption) }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "plus.magnifyingglass").foregroundStyle(.tint).accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Shows the card bigger")
+    }
+}
+
+/// The two cards of a swap, to read and compare.
+struct SwapComparison: Identifiable {
+    let id = UUID()
+    var sides: [SwapSide]
+    /// The one to show first.
+    var start: Int
+
+    init(swap: Swap, showsNew: Bool) {
+        sides = [.out(swap), .new(swap)]
+        start = showsNew ? 1 : 0
+    }
+}
+
+/// Shows a card of a swap big enough to read. Swiping goes back and forth between the two.
+struct SwapComparisonView: View {
+    let comparison: SwapComparison
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var current: Int
+
+    init(comparison: SwapComparison) {
+        self.comparison = comparison
+        _current = State(initialValue: comparison.start)
+    }
+
+    var body: some View {
+        let sides = comparison.sides
+        NavigationStack {
+            CardPages(ids: sides.indices.map { AnyHashable($0) },
+                      current: Binding(get: { AnyHashable(current) }, set: { current = $0?.base as? Int ?? current })) { index in
+                guard let index = index.base as? Int else { return AnyView(EmptyView()) }
+                return AnyView(page(sides[index], hint: index == 0 ? "Swipe left for the card to put in" : "Swipe right for the card to take out"))
+            }
+            .ignoresSafeArea(edges: .bottom)
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle(sides[current].title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Close") { dismiss() } } }
+        }
+    }
+
+    private func page(_ side: SwapSide, hint: String) -> some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                AsyncImage(url: side.card.normalImage) { $0.resizable().scaledToFit() } placeholder: {
+                    RoundedRectangle(cornerRadius: 12).fill(.quaternary).aspectRatio(63 / 88, contentMode: .fit)
+                        .overlay { Text(side.card.name).font(.headline) }
+                }
+                .frame(maxWidth: 340)
+                .accessibilityLabel("Picture of \(side.card.name)")
+                Text(hint).font(.footnote).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(side.card.name).font(.headline)
+                    Text(side.card.typeLine).font(.subheadline).foregroundStyle(.secondary)
+                    if let text = side.card.facts?.text, !text.isEmpty { Text(text) }
+                }
+                .frame(maxWidth: 340, alignment: .leading)
+            }
+            .frame(maxWidth: .infinity)
+            .padding()
+        }
+        .background(Color(.systemGroupedBackground))
+    }
+}
+
+/// Asks which card to take out when one is added to a full deck.
+struct MakeRoomView: View {
+    let deckID: UUID
+    let new: Suggestion
+    let isOwned: Bool
+    /// Called with the deck as it was.
+    let onAdded: (Deck) -> Void
+
+    @Environment(CollectionStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    /// Nil until worked out.
+    @State private var options: [Swap]?
+    @State private var comparison: SwapComparison?
+
+    var body: some View {
+        NavigationStack {
+            if let deck = store.library.deck(deckID) {
+                List {
+                    Section {
+                        SwapRow(side: SwapSide(title: "Put in", card: new.card, copies: 1, reasons: new.reasons, isOwned: isOwned)) {
+                            if let first = options?.first { comparison = SwapComparison(swap: first, showsNew: true) }
+                        }
+                    } footer: {
+                        Text("Your deck is full. Choose a card to take out for this one. Tap a card to read it.")
+                    }
+                    if deck.hasLandToSpare {
+                        Section {
+                            Button("Take out a basic land") { change(deck) { $0.addReplacingBasicLand(new.card) } }
+                        } footer: {
+                            Text("You have \(deck.landCount) lands, and about \(deck.recommendedLands) suits this deck.")
+                        }
+                    }
+                    if let options {
+                        ForEach(options) { swap in
+                            Section {
+                                SwapRow(side: .out(swap)) { comparison = SwapComparison(swap: swap, showsNew: false) }
+                                Button("Swap") { change(deck) { $0.apply(swap) } }
+                                    .buttonStyle(.borderedProminent)
+                                    .accessibilityLabel("Swap \(swap.out.name) for \(swap.card.name)")
+                            }
+                        }
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity)
+                    }
+                    Section {
+                        Button("Add it without taking a card out") { change(deck) { $0.add(new.card) } }
+                    } footer: {
+                        Text("The deck may lose a basic land, or go over \(deck.format.size) cards.")
+                    }
+                }
+                .navigationTitle("Make room")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+                .sheet(item: $comparison) { SwapComparisonView(comparison: $0) }
+            }
+        }
+        .task {
+            guard options == nil, let deck = store.library.deck(deckID) else { return }
+            let (card, isOwned) = (new.card, isOwned)
+            options = await Task.detached { DeckHelper(deck).replacements(for: card, isOwned: isOwned) }.value
+        }
+    }
+
+    private func change(_ deck: Deck, _ edit: @escaping (inout Deck) -> Void) {
+        store.edit { $0.updateDeck(deckID, edit) }
+        onAdded(deck)
+        dismiss()
     }
 }

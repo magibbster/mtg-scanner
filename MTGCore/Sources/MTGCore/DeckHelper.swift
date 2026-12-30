@@ -20,6 +20,11 @@ public struct Suggestion: Identifiable, Sendable {
     /// The most important first.
     public var reasons: [String]
     public var id: String { card.name }
+
+    public init(card: DeckCard, reasons: [String]) {
+        self.card = card
+        self.reasons = reasons
+    }
 }
 
 /// A card to take out of a deck, and a better one to put in.
@@ -38,7 +43,9 @@ public struct Swap: Identifiable, Sendable {
 /// removal, 3 board wipes and 37 lands; for 60 cards, about 24 lands, with cheap cards in the majority; for a
 /// prerelease, 17 lands, about 16 creatures, and as much removal as possible.
 public struct DeckHelper: Sendable {
-    public private(set) var deck: Deck
+    public private(set) var deck: Deck { didSet { room = deck.format.size - deck.recommendedLands } }
+    /// How many cards fit besides lands. Kept, because scoring asks for it thousands of times.
+    private var room: Int
     private let isCommander: Bool
     /// A prerelease deck.
     private let isLimited: Bool
@@ -53,8 +60,13 @@ public struct DeckHelper: Sendable {
         var wants: [Theme: Int] = [:], gives: [Theme: Int] = [:]
         var types: [String: Int] = [:], mentions: [String: Int] = [:]
         var costs = [Int](repeating: 0, count: 7)
+        /// Points against each kind of deck.
+        var help: [Threat: Int] = [:]
 
         mutating func add(_ card: DeckCard, _ profile: CardProfile, copies: Int) {
+            for threat in Threat.allCases {
+                if let points = threat.help(from: card, profile)?.points { help[threat, default: 0] += points * copies }
+            }
             guard !card.isLand else { return }
             spells += copies
             if card.frontType.contains("Creature") { creatures += copies }
@@ -69,6 +81,7 @@ public struct DeckHelper: Sendable {
 
     public init(_ deck: Deck) {
         self.deck = deck
+        room = deck.format.size - deck.recommendedLands
         isCommander = deck.format == .commander
         isLimited = deck.format == .prerelease
         leaders = deck.cards.filter { deck.isFocus($0.name) }.map { ($0.name, CardProfile($0)) }
@@ -145,7 +158,18 @@ public struct DeckHelper: Sendable {
 
     // MARK: Suggestions
 
-    private struct Candidate { var card: DeckCard, profile: CardProfile }
+    private struct Candidate {
+        let card: DeckCard, profile: CardProfile
+        /// The kinds of decks it helps against.
+        let threats: [Threat]
+
+        init(_ card: DeckCard) {
+            let profile = CardProfile(card)
+            self.card = card
+            self.profile = profile
+            threats = Threat.allCases.filter { $0.help(from: card, profile) != nil }
+        }
+    }
 
     /// Cards to add, best first. `cards` have the number the user has in `quantity`,
     /// including copies already in the deck.
@@ -200,7 +224,7 @@ public struct DeckHelper: Sendable {
 
     private func candidates(_ cards: [DeckCard]) -> [Candidate] {
         cards.filter { !$0.isLand && $0.facts != nil && deck.allows($0) && available($0) > 0 }
-            .map { Candidate(card: $0, profile: CardProfile($0)) }
+            .map(Candidate.init)
     }
 
     /// Copies that could still be added.
@@ -223,26 +247,25 @@ public struct DeckHelper: Sendable {
     public func swaps(from cards: [DeckCard], toBuy: [DeckCard] = [], limit: Int = 10) -> [Swap] {
         let owned = candidates(cards), names = Set(cards.map(\.name))
         var pool = shortlist(owned) + shortlist(candidates(toBuy.filter { !names.contains($0.name) }))
-        var outs = deck.cards.filter { !$0.isLand && $0.facts != nil && !deck.isFocus($0.name) && deck.keptNames?.contains($0.name) != true }
-            .map { Candidate(card: $0, profile: CardProfile($0)) }
+        var outs = replaceable
         var helper = self
         var swaps: [Swap] = []
         while swaps.count < limit {
             var best: (gain: Double, out: Int, new: Int, copies: Int)?
             for (outIndex, out) in outs.enumerated() {
                 let rest = helper.without(out)
-                let worth = rest.fit(out)
+                let worth = rest.fit(out) + rest.defense(out)
                 for (newIndex, new) in pool.enumerated() {
                     let copies = min(out.card.quantity, available(new.card))
                     guard copies > 0, rest.isSafe(replacing: out, with: new) else { continue }
                     // Between equals, a card the user has is better.
-                    let gain = rest.fit(new) - worth - (names.contains(new.card.name) ? 0 : 0.5)
+                    let gain = rest.fit(new) + rest.defense(new) - worth - (names.contains(new.card.name) ? 0 : 0.5)
                     if gain >= Self.clearlyBetter, gain > best?.gain ?? 0 { best = (gain, outIndex, newIndex, copies) }
                 }
             }
             guard let best else { break }
             let out = outs.remove(at: best.out), new = pool.remove(at: best.new)
-            swaps.append(Swap(out: out.card, card: new.card, copies: best.copies, outReason: helper.weakness(of: out),
+            swaps.append(Swap(out: out.card, card: new.card, copies: best.copies, outReason: helper.weakness(of: out) ?? "Does less for this deck than the card below",
                               reasons: strengths(of: new, replacing: out), isOwned: names.contains(new.card.name)))
             helper.deck.setQuantity(out.card.quantity - best.copies, of: out.card.name)
             helper.deck.add(new.card, copies: best.copies)
@@ -252,19 +275,68 @@ public struct DeckHelper: Sendable {
         return swaps
     }
 
-    /// The cards most likely to be worth it: the best ones, and the best for each job.
+    /// Cards to take out for one copy of this card, starting with the one the deck would miss least.
+    public func replacements(for card: DeckCard, isOwned: Bool, limit: Int = 5) -> [Swap] {
+        let new = Candidate(card)
+        let ranked = replaceable.filter { $0.card.name != card.name }.map { out in
+            let rest = without(out, copies: 1)
+            return (out: out, worth: rest.fit(out) + rest.defense(out), isSafe: rest.isSafe(replacing: out, with: new))
+        }
+        let safe = ranked.filter(\.isSafe)
+        return (safe.isEmpty ? ranked : safe).sorted { ($0.worth, $0.out.card.name) < ($1.worth, $1.out.card.name) }.prefix(limit).map {
+            Swap(out: $0.out.card, card: card, copies: 1, outReason: weakness(of: $0.out) ?? "One of the cards the deck would miss least",
+                 reasons: strengths(of: new, replacing: $0.out), isOwned: isOwned)
+        }
+    }
+
+    /// Jobs the deck is low on and decks it's weak against that these swaps don't help with.
+    public func gaps(after swaps: [Swap]) -> [CardNeed] {
+        let added = swaps.map { Candidate($0.card) }
+        let low = balance.filter { $0.status == .low }.compactMap(\.role).map { CardNeed.role($0) }
+        return (low + Threat.allCases.filter { shortage($0) > 0 }.map { .against($0) }).filter { need in
+            !added.contains { need.isMet(by: $0.card, $0.profile) }
+        }
+    }
+
+    /// Cards that may be taken out.
+    private var replaceable: [Candidate] {
+        deck.cards.filter { !$0.isLand && $0.facts != nil && !deck.isFocus($0.name) && deck.keptNames?.contains($0.name) != true }
+            .map(Candidate.init)
+    }
+
+    /// How far the deck is from being OK against this, from 0 to 1.
+    private func shortage(_ threat: Threat) -> Double {
+        let ok = threat.levels(for: deck.format).ok
+        return Double(max(0, ok - (tally.help[threat] ?? 0))) / Double(ok)
+    }
+
+    /// What the card adds against decks this one is weak against. Always less than a swap needs, so that
+    /// one matchup alone doesn't change the deck.
+    private func defense(_ candidate: Candidate) -> Double {
+        var points = 0.0
+        for threat in candidate.threats {
+            let shortage = shortage(threat)
+            if shortage > 0 { points += 0.3 + 0.7 * shortage }
+        }
+        return min(1.2, points)
+    }
+
+    /// The cards most likely to be worth it: the best ones, and the best for each job and weakness.
     private func shortlist(_ candidates: [Candidate]) -> [Candidate] {
         let ranked = candidates.map { ($0, fit($0)) }.sorted { ($0.1, $1.0.card.name) > ($1.1, $0.0.card.name) }.map(\.0)
         var chosen = Array(ranked.prefix(40))
         for role in CardRole.allCases { chosen += ranked.filter { $0.profile.roles.contains(role) }.prefix(12) }
+        for threat in Threat.allCases where shortage(threat) > 0 { chosen += ranked.filter { $0.threats.contains(threat) }.prefix(8) }
         var names = Set<String>()
         return chosen.filter { names.insert($0.card.name).inserted }
     }
 
-    private func without(_ candidate: Candidate) -> DeckHelper {
+    /// Without all copies of the card, or this many.
+    private func without(_ candidate: Candidate, copies: Int? = nil) -> DeckHelper {
+        let count = copies ?? candidate.card.quantity
         var helper = self
-        helper.deck.setQuantity(0, of: candidate.card.name)
-        helper.tally.add(candidate.card, candidate.profile, copies: -candidate.card.quantity)
+        helper.deck.setQuantity(candidate.card.quantity - count, of: candidate.card.name)
+        helper.tally.add(candidate.card, candidate.profile, copies: -count)
         return helper
     }
 
@@ -296,8 +368,8 @@ public struct DeckHelper: Sendable {
             .map { ($0, tally.gives[$0] ?? 0) }.filter { $0.1 < enough }.min { $0.1 < $1.1 }
     }
 
-    /// Why a card can go. Called on the deck that still has it.
-    private func weakness(of out: Candidate) -> String {
+    /// Why a card can go, if there's a clear reason. Called on the deck that still has it.
+    private func weakness(of out: Candidate) -> String? {
         if let (theme, count) = without(out).unmet(out) {
             return "Works best with \(theme.label), and the deck has \(count == 0 ? "none" : "only \(count)")"
         }
@@ -313,7 +385,7 @@ public struct DeckHelper: Sendable {
         if out.card.frontType.contains("Creature"), tally.creatures > creatureRange.upperBound { return "You have plenty of creatures" }
         if isMinor(out) { return "Only has a small effect" }
         if !out.profile.roles.contains(where: { range($0) != nil }) { return "Doesn't do one of the main jobs, such as card draw or removal" }
-        return "Does less for this deck than the card below"
+        return nil
     }
 
     /// Why a card should go in. Called on the deck as it is now.
@@ -322,6 +394,9 @@ public struct DeckHelper: Sendable {
         var reasons = Array(score(new).reasons.filter { $0 != Self.plain }.prefix(2))
         if reasons.count < 2, let shared, !reasons.contains(where: { $0.hasPrefix(shared.rawValue) }) {
             reasons.append("Does the same job (\(shared.rawValue.lowercased()))" + (new.card.manaValue < out.card.manaValue ? " and costs less" : ""))
+        }
+        if let threat = new.threats.filter({ !out.threats.contains($0) && shortage($0) > 0 }).max(by: { shortage($0) < shortage($1) }) {
+            reasons.append("Helps against \(threat.rawValue.lowercased()), where you're weak")
         }
         return reasons.isEmpty ? ["Fits the deck better overall"] : reasons
     }
@@ -332,7 +407,7 @@ public struct DeckHelper: Sendable {
     private func wantedCards(at bucket: Int) -> Double {
         let ideal = isCommander ? [0.02, 0.12, 0.24, 0.23, 0.17, 0.12, 0.10]
             : isLimited ? [0.0, 0.10, 0.28, 0.26, 0.17, 0.11, 0.08] : [0.0, 0.22, 0.30, 0.22, 0.14, 0.08, 0.04]
-        return max(ideal[bucket] * Double(deck.format.size - deck.recommendedLands), 1)
+        return max(ideal[bucket] * Double(room), 1)
     }
 
     private func score(_ candidate: Candidate) -> (points: Double, reasons: [String]) {

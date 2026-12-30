@@ -320,6 +320,16 @@ public struct Deck: Codable, Hashable, Identifiable, Sendable {
 
     // MARK: Lands
 
+    /// Whether a basic land can go, because there are more lands than suit the deck.
+    public var hasLandToSpare: Bool { landCount > recommendedLands && !basics.isEmpty }
+
+    /// Adds a card in place of a basic land.
+    public mutating func addReplacingBasicLand(_ card: DeckCard) {
+        // Worked out lands make room by themselves.
+        if chosenBasics != nil, let most = basics.max(by: { $0.count < $1.count }) { chosenBasics![most.land.rawValue] = most.count - 1 }
+        add(card)
+    }
+
     private var spells: [DeckCard] { cards.filter { !$0.isLand } }
     private var specialLandCount: Int { cards.filter(\.isLand).reduce(0) { $0 + $1.quantity } }
 

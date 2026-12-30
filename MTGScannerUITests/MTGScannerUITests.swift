@@ -12,10 +12,11 @@ final class MTGScannerUITests: XCTestCase {
         super.record(issue)
     }
 
-    private func launch(importing text: String? = nil, cameraShowing card: String? = nil) {
+    private func launch(importing text: String? = nil, cameraShowing card: String? = nil, withFullDeck: Bool = false) {
         app.launchArguments = ["-sampleData"]
         app.launchEnvironment["IMPORT_TEXT"] = text
         app.launchEnvironment["SAMPLE_CARD"] = card
+        app.launchEnvironment["FULL_DECK"] = withFullDeck ? "1" : nil
         app.launch()
     }
 
@@ -256,10 +257,26 @@ final class MTGScannerUITests: XCTestCase {
 
         tap(app.buttons["Suggest swaps"])
         XCTAssertTrue(text(containing: "None of your other cards").waitForExistence(timeout: 10))
-        app.switches["Include cards to buy"].switches.firstMatch.tap()
+        let toBuy = app.buttons["See cards to buy: Removal"]
+        for _ in 0..<4 where !isOnScreen(toBuy) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(toBuy.exists)
+        screenshot("57 Still low or weak")
+        let shopSwitch = app.switches["Include cards to buy"]
+        for _ in 0..<4 where !isOnScreen(shopSwitch) { app.swipeDown() }
+        shopSwitch.switches.firstMatch.tap()
         let swap = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Swap '")).firstMatch
         XCTAssertTrue(swap.waitForExistence(timeout: 40))
         screenshot("53 Swaps")
+        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Take out'")).firstMatch)
+        XCTAssertTrue(app.navigationBars["Take out"].waitForExistence(timeout: 5))
+        screenshot("58 Card to take out")
+        app.swipeLeft()
+        XCTAssertTrue(app.navigationBars["Put in"].waitForExistence(timeout: 5))
+        screenshot("59 Card to put in")
+        app.swipeRight()
+        XCTAssertTrue(app.navigationBars["Take out"].waitForExistence(timeout: 5))
+        tap(app.buttons["Close"])
+        XCTAssertTrue(app.buttons["Close"].waitForNonExistence(timeout: 5))
         tap(swap)
         tap(app.buttons["Undo the last swap"])
         XCTAssertTrue(app.buttons["Undo the last swap"].waitForNonExistence(timeout: 5))
@@ -327,6 +344,31 @@ final class MTGScannerUITests: XCTestCase {
         XCTAssertTrue(text(containing: "No other cards in the binders you chose fit").waitForExistence(timeout: 5))
     }
 
+    func testAddingToAFullDeck() {
+        launch(withFullDeck: true)
+        tap(app.tabBars.buttons["Binders & Decks"])
+        tap(text(containing: "Full deck"))
+        XCTAssertTrue(text(containing: "60 of 60 cards").waitForExistence(timeout: 5))
+        tap(app.buttons["Check the balance"])
+        tap(app.buttons["Find cards for Removal"])
+        tap(app.buttons["Add Shivan Fire"])
+        XCTAssertTrue(app.navigationBars["Make room"].waitForExistence(timeout: 5))
+        let swap = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Swap '")).firstMatch
+        XCTAssertTrue(swap.waitForExistence(timeout: 10))
+        screenshot("61 Make room")
+        tap(swap)
+        XCTAssertTrue(app.navigationBars["Make room"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Undo the last swap"].waitForExistence(timeout: 5))
+        screenshot("62 Made room")
+        tap(app.buttons["Undo the last swap"])
+        XCTAssertTrue(app.buttons["Undo the last swap"].waitForNonExistence(timeout: 5))
+        // The only card of the user's that draws is blue.
+        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Looking for'")).firstMatch)
+        tap(app.buttons["Card draw"])
+        XCTAssertTrue(app.buttons["See cards to buy"].waitForExistence(timeout: 5))
+        screenshot("63 Nothing owned")
+    }
+
     /// Needs a network connection.
     func testPrereleaseDeck() {
         launch(cameraShowing: "https://api.scryfall.com/cards/m10/146?format=image&version=large")
@@ -359,6 +401,14 @@ final class MTGScannerUITests: XCTestCase {
         let add = app.buttons["Add 3 cards"]
         XCTAssertTrue(add.waitForExistence(timeout: 30))
         add.tap()
+        XCTAssertTrue(add.waitForNonExistence(timeout: 10))
+        tap(app.buttons["Sort"])
+        tap(app.buttons["Commanders first"])
+        let heading = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'commanders (3)'")).firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        screenshot("60 Commanders first")
+        tap(app.buttons["Sort"])
+        tap(app.buttons["Date added"]) // the choice is remembered, and would affect other tests
         tap(app.tabBars.buttons["Binders & Decks"])
         tap(app.buttons["New deck"])
         tap(app.buttons["Create"])
