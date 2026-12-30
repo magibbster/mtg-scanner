@@ -140,7 +140,7 @@ public enum CardNeed: Hashable, Sendable {
 extension DeckHelper {
     /// How the deck does against common kinds of decks, going by the cards it has against them.
     public var matchups: [Matchup] {
-        let cards = deck.cards.map { ($0, CardProfile($0)) }
+        let cards = deck.cards.map { ($0, CardProfile.of($0)) }
         return Threat.allCases.map { threat in
             var counts: [(what: String, count: Int)] = []
             var points = 0
@@ -164,7 +164,7 @@ extension DeckHelper {
 
     /// What suggestions look for when the deck is built around this card. `known` has cards to recognize creature types from.
     public static func interests(of card: DeckCard, known: [DeckCard]) -> [String] {
-        let profile = CardProfile(card)
+        let profile = CardProfile.of(card)
         let types = known.reduce(into: Set<String>()) { $0.formUnion(CardProfile.creatureTypes($1)) }
         return profile.wants.map(\.label).sorted()
             + profile.mentions.intersection(types).union(profile.types).subtracting(["Human"]).sorted().map { "\($0) cards" }

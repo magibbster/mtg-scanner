@@ -202,3 +202,25 @@ struct CardProfile: Sendable {
         }
     }
 }
+
+extension CardProfile {
+    /// Reading a card takes a while, and deck help looks at every card many times, so the results are kept.
+    static func of(_ card: DeckCard) -> CardProfile { cache.profile(of: card) }
+
+    private static let cache = Cache()
+
+    private final class Cache: @unchecked Sendable {
+        /// Everything a profile depends on.
+        private struct Key: Hashable { let name: String, type: String, text: String?, power: Int? }
+        private let lock = NSLock()
+        private var known: [Key: CardProfile] = [:]
+
+        func profile(of card: DeckCard) -> CardProfile {
+            let key = Key(name: card.name, type: card.typeLine, text: card.facts?.text, power: card.facts?.power)
+            if let profile = lock.withLock({ known[key] }) { return profile }
+            let profile = CardProfile(card)
+            lock.withLock { known[key] = profile }
+            return profile
+        }
+    }
+}

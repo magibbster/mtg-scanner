@@ -27,12 +27,14 @@ struct SwapsView: View {
     @State private var swaps: [Swap]?
     /// The deck before each swap.
     @State private var history: [Deck] = []
-    @State private var gaps: [CardNeed] = []
+    @State private var gaps: [DeckHelper.Gap] = []
     @State private var comparison: SwapComparison?
     @State private var shopping: ShoppingFor?
 
     private struct ShoppingFor: Identifiable {
         let need: CardNeed
+        /// Whether to start with cards to buy rather than the user's own.
+        let toBuy: Bool
         var id: CardNeed { need }
     }
 
@@ -65,7 +67,7 @@ struct SwapsView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
                 .sheet(item: $comparison) { SwapComparisonView(comparison: $0) }
-                .sheet(item: $shopping) { SuggestionsView(deckID: deckID, need: $0.need, startsWithCardsToBuy: true) }
+                .sheet(item: $shopping) { SuggestionsView(deckID: deckID, need: $0.need, startsWithCardsToBuy: $0.toBuy) }
                 .task(id: Request(deck: deck, shop: shop.map(\.name))) { await findSwaps(deck) }
                 .task(id: ShopRequest(isOn: includesShop, maxPrice: maxPrice)) { await goShopping(deck) }
             }
@@ -111,8 +113,8 @@ struct SwapsView: View {
             }
             if swaps.isEmpty {
                 Section {
-                    Text(includesShop ? "No clear improvements found. Your deck looks good."
-                        : "None of your other cards would clearly improve this deck.").foregroundStyle(.secondary)
+                    Text(includesShop ? "No swap would make this deck clearly stronger."
+                        : "None of your other cards would make this deck clearly stronger. It's already using your best ones.").foregroundStyle(.secondary)
                 }
             }
         } else {
@@ -124,27 +126,29 @@ struct SwapsView: View {
     @ViewBuilder private func unfixed(_ deck: Deck) -> some View {
         if swaps != nil, !isShopping, !gaps.isEmpty {
             Section {
-                ForEach(gaps, id: \.self) { need in
+                ForEach(gaps, id: \.self) { gap in
                     HStack {
-                        Text(need.label)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(gap.need.label)
+                            Text(gap.hasCards ? "You have cards for this, but putting them in wouldn't make the deck stronger overall." : "You don't have another card for this.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         Spacer()
-                        if deck.format != .prerelease {
-                            Button("See cards to buy") {
+                        let buys = !gap.hasCards && deck.format != .prerelease
+                        if gap.hasCards || buys {
+                            Button(buys ? "See cards to buy" : "See your cards") {
                                 // Undoing an earlier swap would also undo what's added there.
                                 history = []
-                                store.edit { $0.updateDeck(deckID) { $0.usesOnlyOwnedCards = false } }
-                                shopping = ShoppingFor(need: need)
+                                if buys { store.edit { $0.updateDeck(deckID) { $0.usesOnlyOwnedCards = false } } }
+                                shopping = ShoppingFor(need: gap.need, toBuy: buys)
                             }
                             .buttonStyle(.borderless)
-                            .accessibilityLabel("See cards to buy: \(need.label)")
+                            .accessibilityLabel("\(buys ? "See cards to buy" : "See your cards"): \(gap.need.label)")
                         }
                     }
                 }
             } header: {
                 Text("Still low or weak")
-            } footer: {
-                Text(includesShop ? "None of the swaps above help with these. A better card may cost more than your highest price."
-                    : "None of the swaps above help with these. Usually that means you don't have a good enough card.")
             }
         }
     }
@@ -175,8 +179,8 @@ struct SwapsView: View {
         let shop = self.shop.filter { !names.contains($0.name) }
         let result = await Task.detached {
             let helper = DeckHelper(deck)
-            let swaps = helper.swaps(from: mine, toBuy: shop)
-            return (swaps, helper.gaps(after: swaps))
+            let swaps = helper.swaps(from: mine, toBuy: shop, limit: 40)
+            return (Array(swaps.prefix(10)), helper.gaps(after: swaps, cards: mine))
         }.value
         guard !Task.isCancelled else { return }
         (swaps, gaps) = result

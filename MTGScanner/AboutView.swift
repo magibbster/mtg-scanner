@@ -27,11 +27,8 @@ struct AboutView: View {
                 }
 
                 Section("What's new in \(AppInfo.version)") {
-                    Text("Adding a card to a full deck now asks which card to take out, so you don't lose a land by accident.")
-                    Text("Suggest swaps also looks at the decks yours is weak against.")
-                    Text("If you don't have a good card for something your deck lacks, the app says so and can show ones to buy.")
-                    Text("Tap a card in a swap to read it, then swipe to compare it with the other one.")
-                    Text("Sort your collection or a binder by “Commanders first”.")
+                    Text("Fill the deck from my cards builds a stronger deck. It now looks at the decks yours would be weak against, and rethinks its picks as it goes.")
+                    Text("Suggest swaps now finds the swaps it used to miss, and says why something is still low or weak.")
                 }
 
                 Section("How to") {
