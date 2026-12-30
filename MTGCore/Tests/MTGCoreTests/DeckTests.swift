@@ -209,7 +209,9 @@ final class DeckTests: XCTestCase {
         mine += (0..<9).map { card("Elf \($0)", 4, mv: 3) }
         XCTAssertFalse(deck.isFocus("Elf Lord"))
         deck.focusNames = ["Elf Lord"]
-        XCTAssertEqual(DeckHelper(deck).suggestions(from: mine).first?.reasons.first, "Works with Elf Lord: Elf cards")
+        let suggestions = DeckHelper(deck).suggestions(from: mine)
+        XCTAssertEqual(suggestions[0].reasons.first, "You're building the deck around it") // more copies
+        XCTAssertEqual(suggestions[1].reasons.first, "Works with Elf Lord: Elf cards")
         XCTAssertEqual(DeckHelper.interests(of: lord, known: mine), ["Elf cards"])
         let full = DeckHelper(deck).filled(from: mine)
         XCTAssertEqual(full.cardCount, 60)
@@ -355,22 +357,65 @@ final class DeckTests: XCTestCase {
         XCTAssertEqual(DeckHelper(deck).swaps(from: [plain, spider], limit: 1).first?.card.name, "Spider")
         XCTAssertTrue(DeckHelper(deck).matchups.contains { $0.threat == .flying && $0.status == .weak })
 
-        // A weak matchup alone doesn't take out a card that's as good otherwise.
+        // A weak matchup is enough reason by itself.
         var fine = deck
         for index in 0..<8 {
             fine.setQuantity(0, of: "Odd \(index)")
             fine.add(card("Bear \(index)", mv: 3))
         }
         fine.keptNames = Set(fine.cards.map(\.name).filter { !$0.hasPrefix("Bear") })
-        XCTAssertEqual(DeckHelper(fine).swaps(from: [spider]).count, 0)
+        XCTAssertEqual(DeckHelper(fine).swaps(from: [spider]).first?.card.name, "Spider")
 
-        let gaps = DeckHelper(deck).gaps(after: [])
+        let gaps = DeckHelper(deck).gaps(after: [], cards: [spider]).map(\.need)
         XCTAssertTrue(gaps.contains(.against(.flying)))
         XCTAssertTrue(gaps.contains(.role(.boardWipe)))
         XCTAssertFalse(gaps.contains(.role(.draw))) // there's enough
         let swaps = DeckHelper(deck).swaps(from: [spider])
-        XCTAssertFalse(DeckHelper(deck).gaps(after: swaps).contains(.against(.flying)))
+        XCTAssertFalse(DeckHelper(deck).gaps(after: swaps, cards: [spider]).contains { $0.need == .against(.flying) })
         XCTAssertEqual(CardNeed.against(.flying).label, "Against flying creatures")
+    }
+
+    /// A full deck used to be left weak against something that the user had cards for, and no swaps were offered.
+    func testFillingAndSwappingAgree() {
+        var mine = (0..<30).map { card("Elf \($0)", mv: Double(1 + $0 % 5), text: $0 % 3 == 0 ? "Whenever another Elf enters, you gain 1 life." : "") }
+        mine += (0..<12).map { card("Mana \($0)", type: "Artifact", mv: 2, text: "{T}: Add {G}.") }
+        mine += (0..<12).map { card("Draw \($0)", type: "Sorcery", mv: Double(2 + $0 % 3), text: "Draw two cards.") }
+        mine += (0..<12).map { card("Shock \($0)", type: "Instant", mv: Double(1 + $0 % 3), text: "This spell deals 2 damage to target creature.") }
+        mine += (0..<8).map { card("Spider \($0)", mv: 6, text: "Reach") }
+        mine += (0..<5).map { card("Break \($0)", type: "Instant", mv: 5, text: "Destroy target artifact.") }
+        mine += (0..<6).map { card("Doom \($0)", type: "Sorcery", mv: 5, text: "Destroy target creature.") }
+        mine += [card("Red", cost: "{R}", identity: ["R"]), card("Banned", legal: ["standard"])]
+        for index in 0..<4 { mine[index].quantity = 5 } // more copies than are allowed
+        let boss = card("Boss", type: "Legendary Creature — Elf", mv: 4)
+        var deck = Deck(name: "Full", format: .commander)
+        deck.lead(with: boss)
+        deck.add(mine[4])
+        deck.keptNames = [mine[4].name]
+
+        let full = DeckHelper(deck).filled(from: mine)
+        XCTAssertEqual([full.cardCount, full.missingCards], [100, 0])
+        XCTAssertEqual(full.problems.filter(\.isBroken), [])
+        XCTAssertTrue(full.cards.allSatisfy { $0.quantity == 1 })
+        XCTAssertEqual([full.quantity(of: "Boss"), full.quantity(of: "Elf 4"), full.quantity(of: "Red"), full.quantity(of: "Banned")], [1, 1, 0, 0])
+        XCTAssertEqual(DeckHelper(full).matchups.filter { $0.status == .weak }.map { "\($0)" }, [])
+        XCTAssertEqual(DeckHelper(full).swaps(from: mine).map(\.id), [])
+
+        // A deck without the answers gets them, one swap at a time, and stays a legal deck of 100 cards.
+        var poor = deck
+        for item in mine where poor.cards.count < 63 && !["Doom", "Brea", "Spid"].contains(String(item.name.prefix(4))) && poor.allows(item) {
+            if poor.quantity(of: item.name) == 0 { poor.add(item) }
+        }
+        let size = poor.cardCount
+        XCTAssertTrue(DeckHelper(poor).matchups.contains { $0.threat == .artifacts && $0.status == .weak })
+        var steps = 0
+        while let swap = DeckHelper(poor).swaps(from: mine, limit: 1).first, steps < 60 {
+            poor.apply(swap)
+            steps += 1
+            XCTAssertEqual(poor.cardCount, size)
+        }
+        XCTAssertTrue((1..<60).contains(steps), "\(steps)")
+        XCTAssertEqual(poor.problems.filter(\.isBroken), [])
+        XCTAssertFalse(DeckHelper(poor).matchups.contains { $0.threat == .artifacts && $0.status == .weak })
     }
 
     func testClosedSectionsAndOrder() throws {

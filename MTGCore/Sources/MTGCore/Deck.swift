@@ -99,6 +99,13 @@ public struct DeckCard: Codable, Hashable, Identifiable, Sendable {
         }
     }
 
+    /// Whether a land makes two or more of these colors, without a condition on what the mana is for.
+    func makesSeveral(of colors: Set<String>) -> Bool {
+        let text = facts?.text ?? ""
+        return Set(facts?.colorIdentity ?? []).intersection(colors).count > 1
+            || text.contains(#/[Aa]dd one mana of any color( in your commander's color identity)?\.(?! Spend)/#)
+    }
+
     /// Whether every color on the card is among these.
     public func fits(_ identity: [String]) -> Bool {
         Set(facts?.colorIdentity ?? []).isSubset(of: identity)
@@ -218,7 +225,10 @@ public struct Deck: Codable, Hashable, Identifiable, Sendable {
     }
 
     /// Whether the card is allowed in this format and in the deck's colors.
-    public func allows(_ card: DeckCard) -> Bool {
+    public func allows(_ card: DeckCard) -> Bool { allows(card, colors: colors) }
+
+    /// Quicker for many cards. `colors` are the deck's.
+    func allows(_ card: DeckCard, colors: Set<String>) -> Bool {
         guard card.isLegal(in: format) != false else { return false }
         if format == .commander { return commander?.facts.map { card.fits($0.colorIdentity) } ?? true }
         return colors.isEmpty || card.canBeCast(with: colors)

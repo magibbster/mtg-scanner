@@ -177,6 +177,9 @@ struct SuggestionsView: View {
         Section {
             if let beforeFilling {
                 LabeledContent("Added", value: cardCountText(added))
+                if deck.missingCards > 0 {
+                    Text("You don't have enough cards that fit this deck to fill it.").foregroundStyle(.secondary)
+                }
                 Button("Undo") {
                     store.edit { $0.updateDeck(deckID) { $0 = beforeFilling } }
                     self.beforeFilling = nil
@@ -192,7 +195,7 @@ struct SuggestionsView: View {
             }
         } footer: {
             Text(deck.format != .commander && deck.colors.isEmpty ? "Choose your colors first."
-                : "Adds cards you own until the deck is full, with a balance of creatures, removal and card draw. Then swap any you don't like.")
+                : "Picks the strongest deck it can find from the cards you own, keeping the ones already in it. Then swap any you don't like.")
         }
     }
 
