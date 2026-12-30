@@ -55,18 +55,27 @@ struct CardListView: View {
                         Button("Make a deck from this binder", systemImage: "rectangle.stack.badge.plus") { sheet = .makeDeck }
                     }
                 }
-                Section {
-                    ForEach(shown) { entry in
-                        NavigationLink(value: CardRoute(id: entry.id, ids: ids)) {
-                            CardRow(entry: entry, currency: currency,
-                                    location: locationID == nil ? store.library.location(entry.locationID)?.name : nil)
-                        }
-                        .contextMenu { if !editMode.isEditing { menu(for: entry) } } preview: { CardPreview(entry: entry) }
+                if query.sort == .commander {
+                    let commanders = shown.filter(\.canBeCommander), others = shown.filter { !$0.canBeCommander }
+                    Section("Commanders (\(commanders.cardCount))") {
+                        if commanders.isEmpty { Text("None of these cards can be a commander.").foregroundStyle(.secondary) }
+                        rows(commanders, ids: ids)
                     }
-                    .onDelete { offsets in store.delete(Set(offsets.map { shown[$0].id })) }
-                        .deleteDisabled(editMode.isEditing) // hides the red buttons beside the checkmarks
-                } footer: {
-                    Text("Prices from Scryfall, updated daily.")
+                    if !others.isEmpty {
+                        Section {
+                            rows(others, ids: ids)
+                        } header: {
+                            Text("Other cards (\(others.cardCount))")
+                        } footer: {
+                            priceNote
+                        }
+                    }
+                } else {
+                    Section {
+                        rows(shown, ids: ids)
+                    } footer: {
+                        priceNote
+                    }
                 }
             }
         }
@@ -115,6 +124,21 @@ struct CardListView: View {
         }
         .onChange(of: query.sort) { _, sort in savedSort = sort }
         .onChange(of: query.ascending) { _, ascending in savedAscending = ascending }
+    }
+
+    private var priceNote: some View { Text("Prices from Scryfall, updated daily.") }
+
+    /// `ids` are all the cards in the list, for swiping between them.
+    private func rows(_ entries: [CollectionEntry], ids: [UUID]) -> some View {
+        ForEach(entries) { entry in
+            NavigationLink(value: CardRoute(id: entry.id, ids: ids)) {
+                CardRow(entry: entry, currency: currency,
+                        location: locationID == nil ? store.library.location(entry.locationID)?.name : nil)
+            }
+            .contextMenu { if !editMode.isEditing { menu(for: entry) } } preview: { CardPreview(entry: entry) }
+        }
+        .onDelete { offsets in store.delete(Set(offsets.map { entries[$0].id })) }
+        .deleteDisabled(editMode.isEditing) // hides the red buttons beside the checkmarks
     }
 
     /// Opens the scanner with this binder chosen.

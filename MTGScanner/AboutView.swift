@@ -27,12 +27,11 @@ struct AboutView: View {
                 }
 
                 Section("What's new in \(AppInfo.version)") {
-                    Text("Suggest swaps: finds the cards that help your deck the least, and better ones you own to replace them.")
-                    Text("Check the balance counts protection in Commander decks: cards that keep your commander and best creatures safe.")
-                    Text("Tap a heading in a deck, such as Creatures, to hide or show its cards.")
-                    Text("Open a card in a deck, then swipe left or right for the next one.")
-                    Text("Select several cards in a deck to remove them, move them to a binder, or keep them out of swaps. You can also clear a whole deck.")
-                    Text("New deck and New binder are now buttons at the top of Binders & Decks.")
+                    Text("Adding a card to a full deck now asks which card to take out, so you don't lose a land by accident.")
+                    Text("Suggest swaps also looks at the decks yours is weak against.")
+                    Text("If you don't have a good card for something your deck lacks, the app says so and can show ones to buy.")
+                    Text("Tap a card in a swap to read it, then swipe to compare it with the other one.")
+                    Text("Sort your collection or a binder by “Commanders first”.")
                 }
 
                 Section("How to") {
@@ -58,7 +57,9 @@ struct AboutView: View {
 
                         For help, tap Suggest cards. It looks at what the deck lacks and explains each pick. “Fill the deck from my cards” makes a whole deck you can then change. Check the balance shows what to improve.
 
-                        To improve a deck, tap Suggest swaps. If you'd rather not lose a card, tap “Keep my card” and it won't be picked again.
+                        To improve a deck, tap Suggest swaps. If you'd rather not lose a card, tap “Keep my card” and it won't be picked again. Tap a card to read it, and swipe to compare the two.
+
+                        In a full deck, tapping + on a suggested card asks which card to take out for it.
 
                         To change several cards, press and hold one and choose Select. Remove takes them out of the deck, Move puts the copies the deck uses in a binder, and Keep stops Suggest swaps from picking them.
 

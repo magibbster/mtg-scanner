@@ -111,6 +111,8 @@ struct AddCardRow: View {
     let deck: Deck
     let owned: Int
     var reasons: [String] = []
+    /// What the plus button does instead of adding a copy.
+    var onAdd: (() -> Void)?
 
     @Environment(CollectionStore.self) private var store
     @AppStorage("currency") private var currency = Currency.usd
@@ -135,7 +137,7 @@ struct AddCardRow: View {
                 Button("Take one out", systemImage: "minus.circle") { edit { $0.setQuantity(count - 1, of: card.name) } }
                 Text("\(count)").monospacedDigit().accessibilityLabel("\(count) in the deck")
             }
-            Button("Add \(card.name)", systemImage: "plus.circle.fill") { edit { $0.add(card) } }
+            Button("Add \(card.name)", systemImage: "plus.circle.fill") { if let onAdd { onAdd() } else { edit { $0.add(card) } } }
                 .disabled(!deck.canAdd(card, owned: owned))
         }
         .labelStyle(.iconOnly)

@@ -8,11 +8,12 @@ public enum SortField: String, CaseIterable, Sendable {
     case rarity = "Rarity"
     case set = "Set"
     case quantity = "Quantity"
+    case commander = "Commanders first"
 
     /// The direction people usually want first: newest, priciest, rarest; but A to Z.
     public var defaultAscending: Bool {
         switch self {
-        case .name, .set, .manaValue: true
+        case .name, .set, .manaValue, .commander: true
         case .dateAdded, .price, .rarity, .quantity: false
         }
     }
@@ -73,7 +74,9 @@ public struct CollectionQuery: Equatable, Sendable {
             }.map(\.entry)
         }
         return matching.sorted { a, b in
-            switch compare(a, b) {
+            // Commanders stay first in either direction. The direction is for the names.
+            if sort == .commander, a.canBeCommander != b.canBeCommander { return a.canBeCommander }
+            return switch compare(a, b) {
             case .orderedSame: Self.tieBreak(a, b)
             case .orderedAscending: ascending
             case .orderedDescending: !ascending
@@ -112,7 +115,7 @@ public struct CollectionQuery: Equatable, Sendable {
             x == y ? .orderedSame : (x < y ? .orderedAscending : .orderedDescending)
         }
         switch sort {
-        case .name: return a.name.caseInsensitiveCompare(b.name)
+        case .name, .commander: return a.name.caseInsensitiveCompare(b.name)
         case .dateAdded: return order(a.addedAt, b.addedAt)
         case .manaValue: return order(a.manaValue, b.manaValue)
         case .quantity: return order(a.quantity, b.quantity)
@@ -133,4 +136,8 @@ public struct CollectionQuery: Equatable, Sendable {
         let byName = a.name.caseInsensitiveCompare(b.name)
         return byName == .orderedSame ? a.id.uuidString < b.id.uuidString : byName == .orderedAscending
     }
+}
+
+extension CollectionEntry {
+    public var canBeCommander: Bool { facts?.canBeCommander == true }
 }

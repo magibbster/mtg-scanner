@@ -114,6 +114,14 @@ enum Answer: CaseIterable {
 public enum CardNeed: Hashable, Sendable {
     case role(CardRole), against(Threat)
 
+    /// Such as "Removal" or "Against flying creatures".
+    public var label: String {
+        switch self {
+        case .role(let role): role.rawValue
+        case .against(let threat): "Against \(threat.rawValue.lowercased())"
+        }
+    }
+
     func isMet(by card: DeckCard, _ profile: CardProfile) -> Bool {
         switch self {
         case .role(let role): profile.roles.contains(role)

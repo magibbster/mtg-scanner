@@ -19,6 +19,14 @@ extension Library {
         library.add(CollectionEntry(card: card("Opt", "60", "Instant", ["U"], "0.10", "Scry 1.\nDraw a card.")))
         library.add(CollectionEntry(card: card("Shivan Fire", "142", "Instant", ["R"], "0.05", "Shivan Fire deals 2 damage to target creature."), quantity: 2))
         library.addLocation(name: "Trade binder", kind: .binder)
+        if ProcessInfo.processInfo.environment["FULL_DECK"] != nil {
+            var deck = Deck(name: "Full deck", format: .casual)
+            for index in 1...10 {
+                deck.add(DeckCard(card("Test Elf \(index)", "9\(index)", "Creature — Elf", ["G"], "0.10", "Test card \(index).")), copies: 4)
+            }
+            deck.chosenColors = ["G", "R"]
+            library.addDeck(deck)
+        }
         return library
     }
 }

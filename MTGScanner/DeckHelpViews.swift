@@ -37,6 +37,16 @@ struct SuggestionsView: View {
     @State private var shopMessage: String?
     @State private var beforeFilling: Deck?
     @State private var added = 0
+    /// The card to make room for, because the deck is full.
+    @State private var incoming: Suggestion?
+    /// The deck before and after the last swap.
+    @State private var lastSwap: (before: Deck, after: Deck)?
+
+    init(deckID: UUID, need: CardNeed? = nil, startsWithCardsToBuy: Bool = false) {
+        self.deckID = deckID
+        _need = State(initialValue: need)
+        _source = State(initialValue: startsWithCardsToBuy ? .shop : .mine)
+    }
 
     var body: some View {
         NavigationStack {
@@ -45,8 +55,14 @@ struct SuggestionsView: View {
                     if deck.format == .commander && deck.commander == nil {
                         Text("Choose a commander first. The suggestions are based on it.")
                     } else {
+                        if let lastSwap, lastSwap.after == deck {
+                            Button("Undo the last swap", systemImage: "arrow.uturn.backward") {
+                                store.edit { $0.updateDeck(deckID) { $0 = lastSwap.before } }
+                                self.lastSwap = nil
+                            }
+                        }
                         options(deck)
-                        fill(deck)
+                        if deck.missingCards > 0 || beforeFilling != nil { fill(deck) }
                         if !deck.usesOnlyOwnedCards {
                             Section {
                                 Picker("Show", selection: $source) { ForEach(Source.allCases, id: \.self) { Text($0.rawValue) } }
@@ -71,6 +87,11 @@ struct SuggestionsView: View {
                 .navigationTitle("Suggested cards")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+                .sheet(item: $incoming) { new in
+                    MakeRoomView(deckID: deckID, new: new, isOwned: store.entries.contains { $0.name == new.card.name }) { before in
+                        if let after = store.library.deck(deckID) { lastSwap = (before, after) }
+                    }
+                }
                 .task(id: Request(deck: deck, need: need, cards: mine.count + shop.count)) { await suggest(deck) }
                 .task(id: ShopRequest(isOn: !deck.usesOnlyOwnedCards, need: need, maxPrice: maxPrice, colors: deck.colors,
                                       commander: deck.commanderName)) { await goShopping(deck) }
@@ -125,15 +146,31 @@ struct SuggestionsView: View {
         let shown = DeckGroup.groups(of: suggestions.map(\.card)).filter { section == nil || $0.section == section }
         ForEach(shown) { group in
             Section(group.section.rawValue) {
-                ForEach(group.cards.prefix(section == nil ? 8 : 40)) {
-                    AddCardRow(card: $0, deck: deck, owned: owned($0), reasons: reasons[$0.name] ?? [])
+                ForEach(group.cards.prefix(section == nil ? 8 : 40)) { card in
+                    AddCardRow(card: card, deck: deck, owned: owned(card), reasons: reasons[card.name] ?? [],
+                               onAdd: deck.missingCards > 0 ? nil : { incoming = Suggestion(card: card, reasons: reasons[card.name] ?? []) })
                 }
                 if section == nil && group.cards.count > 8 {
                     Button("More \(group.section.rawValue.lowercased())") { section = group.section }
                 }
             }
         }
-        if shown.isEmpty { Text(empty).foregroundStyle(.secondary) }
+        if shown.isEmpty {
+            Section {
+                if let need, source == .mine || deck.usesOnlyOwnedCards {
+                    Text("You don't have a good card for this: \(need.label). " + empty).foregroundStyle(.secondary)
+                    // A prerelease deck can only use the cards that were opened.
+                    if deck.format != .prerelease {
+                        Button("See cards to buy", systemImage: "cart") {
+                            source = .shop
+                            store.edit { $0.updateDeck(deckID) { $0.usesOnlyOwnedCards = false } }
+                        }
+                    }
+                } else {
+                    Text(empty).foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 
     @ViewBuilder private func fill(_ deck: Deck) -> some View {
