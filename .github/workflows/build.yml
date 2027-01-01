@@ -73,6 +73,6 @@ jobs:
         if: always()
         run: |
           jq -r '.[].attachments[] | [.exportedFileName, .suggestedHumanReadableName] | @tsv' screenshots/manifest.json | while IFS=$'\t' read -r f n; do
-            case "$n" in 53*|57*|6[1-3]*|3[2-6]*|42*|Fail*) sips -Z 900 -s format jpeg -s formatOptions 50 "screenshots/$f" --out shot.jpg >/dev/null
+            case "$n" in 4_*|4\ *|6_*|6\ *|27*|29*|41*|48*|6[4-7]*|Fail*) sips -Z 900 -s format jpeg -s formatOptions 50 "screenshots/$f" --out shot.jpg >/dev/null
               echo "SHOT ${n// /_}"; base64 -b 1000 -i shot.jpg | sed 's/^/DATA /'; echo ENDSHOT;; esac
           done
