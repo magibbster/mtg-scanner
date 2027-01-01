@@ -365,6 +365,7 @@ final class MTGScannerUITests: XCTestCase {
         tap(app.buttons["Clear deck"])
         XCTAssertTrue(app.buttons["Suggest swaps"].waitForNonExistence(timeout: 5)) // only shown if there are cards
 
+        for _ in 0..<4 where !isOnScreen(text(containing: "All my cards")) { app.swipeDown() }
         // The sample binder is empty.
         tap(text(containing: "All my cards"))
         let binder = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Trade binder'")).firstMatch
