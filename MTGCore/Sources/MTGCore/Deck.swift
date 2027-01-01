@@ -182,6 +182,10 @@ public struct Deck: Codable, Hashable, Identifiable, Sendable {
     public var keptNames: Set<String>?
     /// The kinds of cards whose list is closed on screen.
     private var closedSections: Set<String>?
+    /// How the cards are grouped on screen. Nil for by type.
+    private var chosenGrouping: DeckGrouping?
+    /// The copies the user has checked off while getting the cards out or putting them back.
+    private var checked: Set<String>?
     /// Basic lands chosen by the user. Nil to work them out from the cards.
     public var chosenBasics: [String: Int]?
     /// Colors the user wants in a 60-card deck, besides those of its cards.
@@ -275,6 +279,7 @@ public struct Deck: Codable, Hashable, Identifiable, Sendable {
             if commanderName == name { commanderName = nil }
             focusNames?.remove(name)
             keptNames?.remove(name)
+            checked = checked?.filter { !$0.hasPrefix("\(name)|") }
         }
     }
 
@@ -284,6 +289,7 @@ public struct Deck: Codable, Hashable, Identifiable, Sendable {
         commanderName = nil
         focusNames = nil
         keptNames = nil
+        checked = nil
         chosenBasics = nil
         chosenColors = nil
     }
@@ -313,12 +319,29 @@ public struct Deck: Codable, Hashable, Identifiable, Sendable {
         [commander?.name].compactMap { $0 } + sections.flatMap { $0.cards.map(\.name) }
     }
 
-    public func isClosed(_ section: DeckSection) -> Bool { closedSections?.contains(section.rawValue) == true }
+    /// Groups are known by the name of their type, or by the id of their pile.
+    public func isClosed(_ group: String) -> Bool { closedSections?.contains(group) == true }
 
-    public mutating func setClosed(_ isClosed: Bool, _ sections: [DeckSection]) {
-        let names = Set(sections.map(\.rawValue)), closed = closedSections ?? []
-        closedSections = isClosed ? closed.union(names) : closed.subtracting(names)
+    public mutating func setClosed(_ isClosed: Bool, _ groups: [String]) {
+        let closed = closedSections ?? []
+        closedSections = isClosed ? closed.union(groups) : closed.subtracting(groups)
     }
+
+    public var grouping: DeckGrouping {
+        get { chosenGrouping ?? .type }
+        set { chosenGrouping = newValue }
+    }
+
+    public var hasChecks: Bool { checked?.isEmpty == false }
+
+    /// Whether all of these copies are checked off.
+    public func isChecked(_ ids: Set<String>) -> Bool { !ids.isEmpty && ids.isSubset(of: checked ?? []) }
+
+    public mutating func setChecked(_ isChecked: Bool, _ ids: Set<String>) {
+        checked = isChecked ? (checked ?? []).union(ids) : checked?.subtracting(ids)
+    }
+
+    public mutating func clearChecks() { checked = nil }
 
     /// Trades copies of one card for another. Does nothing if the deck no longer has them.
     public mutating func apply(_ swap: Swap) {

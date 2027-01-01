@@ -38,18 +38,13 @@ struct LocationsView: View {
                         ForEach(store.library.decks.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { row($0) }
                     }
                 }
-                if !store.locations.isEmpty {
-                    Section("Binders") {
-                        ForEach(store.locations.sortedByName) { row($0) }
-                    }
-                }
-            }
-            .overlay {
-                if store.locations.isEmpty && store.library.decks.isEmpty {
-                    ContentUnavailableView {
-                        Label("No binders or decks yet", systemImage: "books.vertical")
-                    } description: {
-                        Text("A deck is a list of cards to play with. A binder records where your cards are kept.")
+                Section {
+                    ForEach(store.locations.sortedByName) { row($0) }
+                } header: {
+                    Text("Binders")
+                } footer: {
+                    if let name = store.library.defaultBinder?.name {
+                        Text("Cards go in \(name) unless you choose another binder. Press and hold a binder to rename it or make it the default.")
                     }
                 }
             }
@@ -80,7 +75,7 @@ struct LocationsView: View {
                     store.edit { $0.deleteLocation(location.id) }
                 }
             } message: { _ in
-                Text("Its cards stay in your collection.")
+                Text("Its cards stay in your collection, in \(store.library.defaultBinder?.name ?? "the default binder").")
             }
         }
     }
@@ -161,9 +156,17 @@ struct LocationsView: View {
 
     private func row(_ location: Location) -> some View {
         let entries = store.library.entries(in: location.id)
+        let isDefault = location.id == store.library.defaultBinder?.id
         return NavigationLink(value: Route(id: location.id)) {
             HStack {
-                Label(location.name, systemImage: location.kind.symbol)
+                Label {
+                    VStack(alignment: .leading) {
+                        Text(location.name)
+                        if isDefault { Text("Default").font(.caption).foregroundStyle(.secondary) }
+                    }
+                } icon: {
+                    Image(systemName: location.kind.symbol)
+                }
                 Spacer()
                 VStack(alignment: .trailing) {
                     Text(entries.totalValue(in: currency), format: .currency(code: currency.rawValue)).monospacedDigit()
@@ -173,7 +176,7 @@ struct LocationsView: View {
             .accessibilityElement(children: .combine)
         }
         .swipeActions {
-            Button("Delete") { deleting = location }.tint(.red)
+            if !isDefault { Button("Delete") { deleting = location }.tint(.red) }
             Button("Rename") { namePrompt = .rename(location) }
         }
         .contextMenu {
@@ -188,7 +191,10 @@ struct LocationsView: View {
                 Button("Export…", systemImage: "square.and.arrow.up") { sheet = .export(location) }
                     .disabled(entries.isEmpty)
             }
-            Button("Delete…", systemImage: "trash", role: .destructive) { deleting = location }
+            if !isDefault {
+                Button("Make it the default", systemImage: "tray.and.arrow.down") { store.edit { $0.setDefaultBinder(location.id) } }
+                Button("Delete…", systemImage: "trash", role: .destructive) { deleting = location }
+            }
         }
     }
 }
@@ -217,7 +223,6 @@ struct MoveView: View {
                             value: Binding(get: { count }, set: { copies = $0 }), in: 1...single.quantity)
                 }
                 Section {
-                    destination("Not in a binder", symbol: "tray", id: nil)
                     ForEach(store.locations.sortedByName) { destination($0.name, symbol: $0.kind.symbol, id: $0.id) }
                 }
                 Section {
@@ -260,7 +265,7 @@ struct MoveView: View {
     }
 }
 
-/// Picks an existing binder, or none.
+/// Picks an existing binder. Nil stands for the default one.
 struct LocationPicker: View {
     let title: String
     @Binding var selection: UUID?
@@ -268,8 +273,7 @@ struct LocationPicker: View {
     @Environment(CollectionStore.self) private var store
 
     var body: some View {
-        Picker(title, selection: $selection) {
-            Text("No binder").tag(UUID?.none)
+        Picker(title, selection: Binding(get: { selection ?? store.library.defaultBinder?.id }, set: { selection = $0 })) {
             ForEach(store.locations.sortedByName) { Text($0.name).tag(UUID?.some($0.id)) }
         }
     }

@@ -24,6 +24,8 @@ public struct Library: Codable, Equatable, Sendable {
     public var entries: [CollectionEntry]
     public private(set) var locations: [Location]
     public private(set) var decks: [Deck]
+    /// Where cards go if no other binder is chosen.
+    private var defaultBinderID: UUID?
 
     public init(entries: [CollectionEntry] = [], locations: [Location] = [], decks: [Deck] = []) {
         self.entries = entries
@@ -36,6 +38,7 @@ public struct Library: Codable, Equatable, Sendable {
         entries = try values.decode([CollectionEntry].self, forKey: .entries)
         locations = try values.decode([Location].self, forKey: .locations)
         decks = try values.decodeIfPresent([Deck].self, forKey: .decks) ?? [] // new in version 2.0
+        defaultBinderID = try values.decodeIfPresent(UUID.self, forKey: .defaultBinderID) // new in version 2.7
     }
 
     // MARK: Decks
@@ -47,6 +50,7 @@ public struct Library: Codable, Equatable, Sendable {
         var deck = deck
         deck.id = UUID()
         deck.name = freeDeckName(deck.name, except: nil)
+        deck.clearChecks()
         decks.append(deck)
         return deck.id
     }
@@ -128,9 +132,29 @@ public struct Library: Codable, Equatable, Sendable {
     @discardableResult
     public mutating func add(_ entry: CollectionEntry) -> UUID {
         var entry = entry
-        entry.locationID = location(entry.locationID)?.id // the place may have been deleted meanwhile
+        entry.locationID = place(entry.locationID) // the place may have been deleted meanwhile
         return entries.add(entry)
     }
+
+    // MARK: The default binder
+
+    public var defaultBinder: Location? { location(defaultBinderID) }
+
+    /// Makes sure there is a default binder, and puts the cards that aren't in a binder in it.
+    public mutating func setUpDefaultBinder() {
+        if defaultBinder == nil {
+            let name = "Main binder"
+            defaultBinderID = find(name, kind: .binder)?.id ?? addLocation(name: name, kind: .binder)
+        }
+        move(Set(entries.filter { location($0.locationID) == nil }.map(\.id)), to: nil)
+    }
+
+    public mutating func setDefaultBinder(_ id: UUID) {
+        if location(id) != nil { defaultBinderID = id }
+    }
+
+    /// The place itself, or the default binder if there's no such place.
+    private func place(_ id: UUID?) -> UUID? { location(id)?.id ?? defaultBinder?.id }
 
     // MARK: Binders and decks
 
@@ -147,8 +171,9 @@ public struct Library: Codable, Equatable, Sendable {
         locations[index].name = freeName(name, kind: locations[index].kind, except: id)
     }
 
-    /// Deletes a binder or deck. Its cards stay in the collection.
+    /// Deletes a binder or deck. Its cards stay in the collection, in the default binder, which can't be deleted.
     public mutating func deleteLocation(_ id: UUID) {
+        guard id != defaultBinder?.id else { return }
         move(Set(entries(in: id).map(\.id)), to: nil)
         locations.removeAll { $0.id == id }
     }
@@ -171,8 +196,9 @@ public struct Library: Codable, Equatable, Sendable {
 
     // MARK: Moving cards
 
-    /// Moves whole stacks to a binder or deck, or out of one if `destination` is nil.
+    /// Moves whole stacks to a binder or deck, or to the default binder if `destination` is nil.
     public mutating func move(_ ids: Set<UUID>, to destination: UUID?) {
+        let destination = place(destination)
         change(ids.subtracting(entries.filter { $0.locationID == destination }.map(\.id))) { $0.locationID = destination }
     }
 
@@ -222,6 +248,7 @@ public struct Library: Codable, Equatable, Sendable {
 
     /// Moves some copies out of a stack, leaving the rest where they are.
     public mutating func move(_ id: UUID, copies: Int, to destination: UUID?) {
+        let destination = place(destination)
         guard copies > 0, let index = entries.firstIndex(where: { $0.id == id }),
               entries[index].locationID != destination else { return }
         var moved = entries[index]
@@ -236,13 +263,15 @@ public struct Library: Codable, Equatable, Sendable {
         add(moved)
     }
 
-    /// Moves the copies that a deck uses of these cards. Copies already there count, and loose ones go first.
+    /// Moves the copies that a deck uses of these cards. Copies already there count, and those in the default binder go first.
     public mutating func move(_ names: Set<String>, of deck: Deck, to destination: UUID?) {
+        let destination = place(destination)
+        let isLoose = { [defaultID = defaultBinder?.id] (stack: CollectionEntry) in stack.locationID == nil || stack.locationID == defaultID }
         for name in names {
             let stacks = entries.filter { $0.name == name }
             var needed = deck.quantity(of: name) - stacks.filter { $0.locationID == destination }.cardCount
             let others = stacks.filter { $0.locationID != destination }
-            for stack in others.filter({ $0.locationID == nil }) + others.filter({ $0.locationID != nil }) where needed > 0 {
+            for stack in others.filter(isLoose) + others.filter({ !isLoose($0) }) where needed > 0 {
                 let copies = min(needed, stack.quantity)
                 move(stack.id, copies: copies, to: destination)
                 needed -= copies
@@ -256,7 +285,7 @@ public struct Library: Codable, Equatable, Sendable {
     /// without one go to `destination`.
     public mutating func add(_ items: [ImportedCard], to destination: UUID?, replacingAll: Bool = false, now: Date = Date()) {
         if replacingAll { entries = [] }
-        let destination = location(destination)?.id
+        let destination = place(destination)
         let imported = items.map { item in
             let row = item.row
             var entry = CollectionEntry(card: item.card, quantity: row.quantity, finish: row.finish,

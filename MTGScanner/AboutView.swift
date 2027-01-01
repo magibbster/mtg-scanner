@@ -27,8 +27,9 @@ struct AboutView: View {
                 }
 
                 Section("What's new in \(AppInfo.version)") {
-                    Text("Fill the deck from my cards builds a stronger deck. It now looks at the decks yours would be weak against, and rethinks its picks as it goes.")
-                    Text("Suggest swaps now finds the swaps it used to miss, and says why something is still low or weak.")
+                    Text("Group a deck's cards by color or binder, and check each one off as you get it out or put it back.")
+                    Text("Cards you don't choose a binder for now go in a default binder. The ones that weren't in a binder have moved there.")
+                    Text("Tap a suggested card to read it, and swipe to see the others.")
                 }
 
                 Section("How to") {
@@ -60,6 +61,8 @@ struct AboutView: View {
 
                         To change several cards, press and hold one and choose Select. Remove takes them out of the deck, Move puts the copies the deck uses in a binder, and Keep stops Suggest swaps from picking them.
 
+                        To get the cards out or put them back, set “Group cards by” to Binder or Color and tap the circle beside each card. Don't move the cards to another binder in the app, so it remembers where they belong.
+
                         To build the deck around a card, tap it in the deck and turn on “Build around this card”.
 
                         To include cards you don't own, turn off “Only cards I own”. They're marked “Need”, with a price.
@@ -79,9 +82,11 @@ struct AboutView: View {
                     topic("Use binders", "books.vertical", """
                         They record where each card is kept. To scan straight into one, open it and tap “Scan cards into this binder”.
 
+                        Cards go in the default binder unless you choose another. Press and hold a binder to rename it or make it the default.
+
                         To build a deck from certain binders only, open the deck and choose them under “Use cards from”.
 
-                        If you delete a binder, its cards stay in your collection.
+                        If you delete a binder, its cards go to the default one.
                         """)
                     topic("Back up your cards", "square.and.arrow.up", """
                         Your cards are stored only on this iPhone. Every now and then, choose Export from the ⋯ menu in your collection, pick Full backup, and save the file somewhere else.

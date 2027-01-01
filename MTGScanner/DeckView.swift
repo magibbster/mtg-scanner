@@ -32,6 +32,9 @@ struct DeckView: View {
     @State private var isSelecting = false
     /// Names of the chosen cards.
     @State private var selection: Set<String> = []
+    /// Only cards of this color and from this place are listed. Nil for all.
+    @State private var color: ColorPile?
+    @State private var place: CardPlace?
 
     var body: some View {
         if let deck = store.library.deck(id) {
@@ -50,20 +53,8 @@ struct DeckView: View {
                         Button("Check the balance", systemImage: "scalemass") { sheet = .balance }
                     }
                 }
-                ForEach(deck.sections) { group in
-                    // Every card can be selected, so all groups are open then.
-                    let isClosed = deck.isClosed(group.section) && !isSelecting
-                    Section {
-                        if isSelecting {
-                            ForEach(group.cards) { choice($0, available[$0.name]) }
-                        } else if !isClosed {
-                            ForEach(group.cards) { row($0, available[$0.name]) }
-                            addButton(group.section)
-                        }
-                    } header: {
-                        if isSelecting { Text("\(group.section.rawValue) (\(group.count))") } else { header(group, isClosed: isClosed) }
-                    }
-                }
+                if !isSelecting, !deck.cards.isEmpty { grouping(deck) }
+                if isSelecting || deck.grouping == .type { typeSections(deck, available) } else { pileSections(deck, available) }
                 if !isSelecting {
                     addSection(deck)
                     BasicLandsSection(deck: deck)
@@ -83,7 +74,7 @@ struct DeckView: View {
                 case .balance: DeckBalanceView(deckID: id)
                 case .settings: DeckSettingsView(deck: deck)
                 case .move(let names): MoveView(ids: [], mover: { $0.move(names, of: deck, to: $1) }) { _ in stopSelecting() }
-                case .card(let name): DeckCardPager(deckID: id, name: name)
+                case .card(let name): DeckCardPager(deckID: id, name: name, order: shownNames(deck))
                 case .share(let url): ShareSheet(url: url).presentationDetents([.medium, .large]).ignoresSafeArea()
                 }
             }
@@ -171,20 +162,163 @@ struct DeckView: View {
         }
     }
 
-    /// Tapping it hides or shows the cards. The count is always there.
-    private func header(_ group: DeckGroup, isClosed: Bool) -> some View {
+    // MARK: Grouping
+
+    private func piles(_ deck: Deck) -> [DeckPile] {
+        store.library.piles(of: deck, by: deck.grouping, color: color, place: place)
+    }
+
+    private func typeGroups(_ deck: Deck) -> [DeckGroup] {
+        guard color != nil || place != nil else { return deck.sections }
+        let names = Set(store.library.piles(of: deck, by: .color, color: color, place: place).flatMap(\.rows).map(\.card.name))
+        return DeckGroup.groups(of: deck.sections.flatMap(\.cards).filter { names.contains($0.name) })
+    }
+
+    private func typeSections(_ deck: Deck, _ available: [String: Availability]) -> some View {
+        ForEach(isSelecting ? deck.sections : typeGroups(deck)) { group in
+            // Every card can be selected, so all groups are open then.
+            let isClosed = deck.isClosed(group.section.rawValue) && !isSelecting
+            let title = "\(group.section.rawValue) (\(group.count))"
+            Section {
+                if isSelecting {
+                    ForEach(group.cards) { choice($0, available[$0.name]) }
+                } else if !isClosed {
+                    ForEach(group.cards) { row($0, available[$0.name]) }
+                    addButton(group.section)
+                }
+            } header: {
+                if isSelecting { Text(title) } else { header(title, id: group.section.rawValue, isClosed: isClosed) }
+            }
+        }
+    }
+
+    private func pileSections(_ deck: Deck, _ available: [String: Availability]) -> some View {
+        ForEach(piles(deck)) { pile in
+            let isClosed = deck.isClosed(pile.id)
+            Section {
+                if !isClosed { ForEach(pile.rows) { checkRow($0, deck, available[$0.card.name]) } }
+            } header: {
+                header("\(pile.title) (\(pile.count))", id: pile.id, isClosed: isClosed, checks: Checks(pile, in: deck))
+            }
+        }
+    }
+
+    /// How many copies are checked off.
+    private struct Checks {
+        var done: Int
+        var all: Int
+
+        init(_ pile: DeckPile, in deck: Deck) {
+            done = pile.checkedCount(in: deck)
+            all = pile.ownedCount
+        }
+    }
+
+    /// In the order they're listed, for swiping between them.
+    private func shownNames(_ deck: Deck) -> [String] {
+        var names = [deck.commander?.name].compactMap { $0 }
+        for name in deck.grouping == .type ? typeGroups(deck).flatMap({ $0.cards.map(\.name) }) : piles(deck).flatMap({ $0.rows.map(\.card.name) })
+        where !names.contains(name) { names.append(name) }
+        return names
+    }
+
+    /// How to group the cards, and which to show.
+    private func grouping(_ deck: Deck) -> some View {
+        let pieces = store.library.pieces(of: deck)
+        let places = store.library.places(in: pieces), colors = Set(pieces.map { ColorPile($0.card) })
+        let owned = pieces.filter { $0.place != .missing }
+        let checked = owned.filter { deck.isChecked([$0.id]) }.reduce(0) { $0 + $1.card.quantity }
+        let total = owned.reduce(0) { $0 + $1.card.quantity }
+        // Keeps the chosen ones on the menus after their last card is gone.
+        let shownColors = ColorPile.allCases.filter { colors.contains($0) || $0 == color }
+        let shownPlaces = places + [place].compactMap { $0 }.filter { !places.contains($0) }
+        return Section {
+            Picker("Group by", selection: Binding(get: { deck.grouping }, set: { value in
+                store.edit { $0.updateDeck(id) { $0.grouping = value } }
+            })) {
+                ForEach(DeckGrouping.allCases, id: \.self) { Text($0.rawValue) }
+            }
+            .pickerStyle(.segmented)
+            HStack {
+                Picker("Color", selection: $color) {
+                    Text("All colors").tag(ColorPile?.none)
+                    ForEach(shownColors, id: \.self) { Text($0.rawValue).tag(ColorPile?.some($0)) }
+                }
+                Spacer(minLength: 0)
+                Picker("Kept in", selection: $place) {
+                    Text("All binders").tag(CardPlace?.none)
+                    ForEach(shownPlaces, id: \.self) {
+                        Text(store.library.name(of: $0)).tag(CardPlace?.some($0))
+                    }
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .buttonStyle(.borderless)
+            if deck.grouping != .type, !owned.isEmpty {
+                HStack {
+                    Text("\(checked) of \(total) checked")
+                    Spacer()
+                    if deck.hasChecks {
+                        Button("Clear checks") { store.edit { $0.updateDeck(id) { $0.clearChecks() } } }.buttonStyle(.borderless)
+                    }
+                }
+            }
+            if (color != nil || place != nil) && typeGroups(deck).isEmpty && piles(deck).isEmpty {
+                Text("No cards match.").foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Group cards by")
+        } footer: {
+            if deck.grouping != .type {
+                Text("Tap a circle as you get each card out. When you put the deck away, clear the checks and use the list again. Basic lands aren't on it.")
+            }
+        }
+    }
+
+    /// A card to get out or put back, with a circle to check it off.
+    private func checkRow(_ row: DeckPileRow, _ deck: Deck, _ available: Availability?) -> some View {
+        let isChecked = deck.isChecked(row.ids), isByBinder = deck.grouping == .binder, isMissing = row.ids.isEmpty
+        return HStack(spacing: 12) {
+            if !isMissing {
+                Button { store.edit { $0.updateDeck(id) { $0.setChecked(!isChecked, row.ids) } } } label: {
+                    Image(systemName: isChecked ? "checkmark.circle.fill" : "circle").font(.title2)
+                        .foregroundStyle(isChecked ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+                        .frame(minWidth: 32, minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Check off \(row.card.name)")
+                .accessibilityAddTraits(isChecked ? .isSelected : [])
+            }
+            Button { sheet = .card(row.card.name) } label: {
+                DeckCardRow(card: row.card, available: isByBinder && !isMissing ? nil : available, currency: currency,
+                            binder: isByBinder ? nil : store.library.whereabouts(of: row.card.name),
+                            setName: isByBinder ? row.pieces[0].setName : nil,
+                            isFocus: deck.focusNames?.contains(row.card.name) == true)
+                    .opacity(isChecked ? 0.5 : 1)
+                    .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Tapping it hides or shows the cards. The counts are always there.
+    private func header(_ title: String, id group: String, isClosed: Bool, checks: Checks? = nil) -> some View {
         Button {
-            withAnimation { store.edit { $0.updateDeck(id) { $0.setClosed(!isClosed, [group.section]) } } }
+            withAnimation { store.edit { $0.updateDeck(id) { $0.setClosed(!isClosed, [group]) } } }
         } label: {
             HStack {
-                Text("\(group.section.rawValue) (\(group.count))")
+                Text(title)
                 Spacer()
+                if let checks, checks.all > 0 {
+                    if checks.done == checks.all { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+                    Text("\(checks.done) of \(checks.all)").monospacedDigit()
+                }
                 Image(systemName: "chevron.down").rotationEffect(.degrees(isClosed ? -90 : 0)).foregroundStyle(.tint)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(group.section.rawValue) (\(group.count))")
+        .accessibilityLabel(title + (checks.map { $0.all > 0 ? ", \($0.done) of \($0.all) checked" : "" } ?? ""))
         .accessibilityValue(isClosed ? "Collapsed" : "Expanded")
     }
 
@@ -197,7 +331,7 @@ struct DeckView: View {
         let present = Set(deck.sections.map(\.section))
         return Section("Add cards") {
             Button("Add any cards", systemImage: "plus") { sheet = .add(nil) }
-            ForEach(DeckSection.allCases.filter { !present.contains($0) && $0 != .other }, id: \.self) { addButton($0) }
+            ForEach(DeckSection.allCases.filter { (deck.cards.isEmpty || deck.grouping == .type) && !present.contains($0) && $0 != .other }, id: \.self) { addButton($0) }
         }
     }
 
@@ -266,7 +400,7 @@ struct DeckView: View {
         ToolbarItemGroup(placement: .topBarTrailing) {
             Menu {
                 if !deck.cards.isEmpty { Button("Select cards", systemImage: "checkmark.circle") { withAnimation { isSelecting = true } } }
-                let sections = deck.sections.map(\.section)
+                let sections = deck.grouping == .type ? deck.sections.map(\.section.rawValue) : piles(deck).map(\.id)
                 if sections.contains(where: { !deck.isClosed($0) }) {
                     Button("Collapse all", systemImage: "rectangle.compress.vertical") { close(true, sections) }
                 }
@@ -289,7 +423,7 @@ struct DeckView: View {
         }
     }
 
-    private func close(_ isClosed: Bool, _ sections: [DeckSection]) {
+    private func close(_ isClosed: Bool, _ sections: [String]) {
         withAnimation { store.edit { $0.updateDeck(id) { $0.setClosed(isClosed, sections) } } }
     }
 
@@ -308,6 +442,8 @@ struct DeckCardRow: View {
     let currency: Currency
     /// Where the user's copies are.
     var binder: String?
+    /// The set to look for.
+    var setName: String?
     /// Whether the deck is built around it.
     var isFocus = false
 
@@ -324,6 +460,7 @@ struct DeckCardRow: View {
                     Text(card.typeLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if let available { AvailabilityLabel(available: available).font(.caption).labelStyle(CompactLabelStyle()) }
+                if let setName, !setName.isEmpty { Text(setName).font(.caption).foregroundStyle(.secondary) }
                 if let binder { BinderLabel(text: binder) }
             }
             Spacer(minLength: 0)
@@ -388,18 +525,21 @@ private struct BasicLandsSection: View {
 /// The cards of a deck. Swiping sideways goes through them in the order they're listed.
 private struct DeckCardPager: View {
     let deckID: UUID
+    /// The names of the cards.
+    let order: [String]
 
     @Environment(CollectionStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var current: String?
 
-    init(deckID: UUID, name: String) {
+    init(deckID: UUID, name: String, order: [String]) {
         self.deckID = deckID
+        self.order = order
         _current = State(initialValue: name)
     }
 
     var body: some View {
-        let names = store.library.deck(deckID)?.namesInOrder ?? []
+        let names = order.filter { (store.library.deck(deckID)?.quantity(of: $0) ?? 0) > 0 }
         NavigationStack {
             CardPages(ids: names, current: Binding(get: { current.map { AnyHashable($0) } }, set: { current = $0?.base as? String })) { name in
                 guard let name = name.base as? String else { return AnyView(EmptyView()) }
