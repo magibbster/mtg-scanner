@@ -39,6 +39,7 @@ struct SuggestionsView: View {
     @State private var added = 0
     /// The card to make room for, because the deck is full.
     @State private var incoming: Suggestion?
+    @State private var reading: CardReading?
     /// The deck before and after the last swap.
     @State private var lastSwap: (before: Deck, after: Deck)?
 
@@ -87,6 +88,7 @@ struct SuggestionsView: View {
                 .navigationTitle("Suggested cards")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+                .sheet(item: $reading) { CardReadingView(reading: $0) }
                 .sheet(item: $incoming) { new in
                     MakeRoomView(deckID: deckID, new: new, isOwned: store.entries.contains { $0.name == new.card.name }) { before in
                         if let after = store.library.deck(deckID) { lastSwap = (before, after) }
@@ -144,13 +146,15 @@ struct SuggestionsView: View {
     @ViewBuilder private func groups(_ suggestions: [Suggestion], _ deck: Deck, empty: String) -> some View {
         let reasons = Dictionary(suggestions.map { ($0.id, $0.reasons) }, uniquingKeysWith: { first, _ in first })
         let shown = DeckGroup.groups(of: suggestions.map(\.card)).filter { section == nil || $0.section == section }
+        let limit = section == nil ? 8 : 40
         ForEach(shown) { group in
             Section(group.section.rawValue) {
-                ForEach(group.cards.prefix(section == nil ? 8 : 40)) { card in
+                ForEach(group.cards.prefix(limit)) { card in
                     AddCardRow(card: card, deck: deck, owned: owned(card), reasons: reasons[card.name] ?? [],
-                               onAdd: deck.missingCards > 0 ? nil : { incoming = Suggestion(card: card, reasons: reasons[card.name] ?? []) })
+                               onAdd: deck.missingCards > 0 ? nil : { incoming = Suggestion(card: card, reasons: reasons[card.name] ?? []) },
+                               onRead: { reading = CardReading(cards: shown.flatMap { $0.cards.prefix(limit) }, start: card.name) })
                 }
-                if section == nil && group.cards.count > 8 {
+                if section == nil && group.cards.count > limit {
                     Button("More \(group.section.rawValue.lowercased())") { section = group.section }
                 }
             }

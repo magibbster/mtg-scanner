@@ -156,7 +156,7 @@ struct CardDetailView: View {
                         Button("Change just some copies…") { isChangingSome = true }
                     }
                     Button { isMoving = true } label: {
-                        LabeledContent("Kept in", value: store.library.location(entry.locationID)?.name ?? "No binder")
+                        LabeledContent("Kept in", value: store.library.location(entry.locationID)?.name ?? "")
                     }
                     .accessibilityHint("Moves copies to a binder")
                     let decks = store.library.decks.filter { $0.quantity(of: entry.name) > 0 }.map(\.name)

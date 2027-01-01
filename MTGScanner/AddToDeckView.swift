@@ -24,6 +24,7 @@ struct AddToDeckView: View {
     @State private var results: [DeckCard] = []
     @State private var message: String?
     @State private var isSearching = false
+    @State private var reading: CardReading?
 
     var body: some View {
         NavigationStack {
@@ -42,7 +43,11 @@ struct AddToDeckView: View {
                     }
                     ForEach(DeckGroup.groups(of: shown)) { group in
                         Section(group.section.rawValue) {
-                            ForEach(group.cards) { AddCardRow(card: $0, deck: deck, owned: $0.quantity) }
+                            ForEach(group.cards) { card in
+                                AddCardRow(card: card, deck: deck, owned: card.quantity, onRead: {
+                                    reading = CardReading(cards: DeckGroup.groups(of: shown).flatMap(\.cards), start: card.name)
+                                })
+                            }
                         }
                     }
                     if shown.isEmpty { Text(store.library.pools(for: deck).isEmpty ? "None of your cards match." : "No cards in the binders you chose match.").foregroundStyle(.secondary) }
@@ -54,6 +59,7 @@ struct AddToDeckView: View {
                 .navigationTitle("\(deck.cardCount) of \(deck.format.size) cards")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+                .sheet(item: $reading) { CardReadingView(reading: $0) }
             }
         }
         .onAppear { mine = store.library.deck(deckID).map(store.library.cards)?.deckCards ?? [] }
@@ -71,7 +77,9 @@ struct AddToDeckView: View {
         let owned = Set(store.entries.map(\.name))
         let cards = results.filter { !owned.contains($0.name) && deck.allows($0) && (section == nil || DeckSection($0) == section) }
         Section("Cards you don't own") {
-            ForEach(cards) { AddCardRow(card: $0, deck: deck, owned: 0) }
+            ForEach(cards) { card in
+                AddCardRow(card: card, deck: deck, owned: 0, onRead: { reading = CardReading(cards: cards, start: card.name) })
+            }
             if isSearching {
                 ProgressView().frame(maxWidth: .infinity)
             } else if cards.isEmpty {
@@ -105,7 +113,7 @@ struct AddToDeckView: View {
     }
 }
 
-/// A card that can be added to a deck. The plus button stops at the number allowed.
+/// A card that can be added to a deck. The plus button stops at the number allowed. Tapping the card shows it bigger.
 struct AddCardRow: View {
     let card: DeckCard
     let deck: Deck
@@ -113,6 +121,7 @@ struct AddCardRow: View {
     var reasons: [String] = []
     /// What the plus button does instead of adding a copy.
     var onAdd: (() -> Void)?
+    let onRead: () -> Void
 
     @Environment(CollectionStore.self) private var store
     @AppStorage("currency") private var currency = Currency.usd
@@ -120,7 +129,24 @@ struct AddCardRow: View {
     var body: some View {
         let count = deck.quantity(of: card.name)
         HStack(spacing: 12) {
-            CardThumbnail(url: card.smallImage)
+            Button(action: onRead) { description }
+                .buttonStyle(.plain)
+                .accessibilityHint("Shows the card bigger")
+            if count > 0 {
+                Button("Take one out", systemImage: "minus.circle") { edit { $0.setQuantity(count - 1, of: card.name) } }
+                Text("\(count)").monospacedDigit().accessibilityLabel("\(count) in the deck")
+            }
+            Button("Add \(card.name)", systemImage: "plus.circle.fill") { if let onAdd { onAdd() } else { edit { $0.add(card) } } }
+                .disabled(!deck.canAdd(card, owned: owned))
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+        .imageScale(.large)
+    }
+
+    private var description: some View {
+        HStack(spacing: 12) {
+            ReadableThumbnail(url: card.smallImage)
             VStack(alignment: .leading, spacing: 3) {
                 Text(card.name).font(.headline)
                 HStack(spacing: 6) {
@@ -133,16 +159,9 @@ struct AddCardRow: View {
                 ForEach(reasons, id: \.self) { Text($0).font(.caption) }
             }
             Spacer(minLength: 0)
-            if count > 0 {
-                Button("Take one out", systemImage: "minus.circle") { edit { $0.setQuantity(count - 1, of: card.name) } }
-                Text("\(count)").monospacedDigit().accessibilityLabel("\(count) in the deck")
-            }
-            Button("Add \(card.name)", systemImage: "plus.circle.fill") { if let onAdd { onAdd() } else { edit { $0.add(card) } } }
-                .disabled(!deck.canAdd(card, owned: owned))
         }
-        .labelStyle(.iconOnly)
-        .buttonStyle(.borderless)
-        .imageScale(.large)
+        .imageScale(.medium)
+        .contentShape(Rectangle())
     }
 
     private func edit(_ change: (inout Deck) -> Void) { store.edit { $0.updateDeck(deck.id, change) } }
@@ -170,6 +189,7 @@ struct CommanderPicker: View {
     @AppStorage("currency") private var currency = Currency.usd
     @State private var choices: [Choice] = []
     @State private var text = ""
+    @State private var reading: CardReading?
 
     var body: some View {
         NavigationStack {
@@ -177,30 +197,37 @@ struct CommanderPicker: View {
                 Section {
                     ForEach(shown) { choice in
                         let card = choice.card
-                        Button {
-                            store.edit { $0.updateDeck(deckID) { $0.lead(with: card) } }
-                            dismiss()
-                        } label: {
-                            HStack(spacing: 12) {
-                                CardThumbnail(url: card.smallImage)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(card.name).font(.headline)
-                                    HStack(spacing: 6) {
-                                        ColorDots(colors: colors(card), size: 14)
-                                        Text(card.typeLine).lineLimit(1)
-                                    }
-                                    .font(.caption).foregroundStyle(.secondary)
-                                    Text(detail(choice)).font(.caption).foregroundStyle(.secondary)
-                                }
+                        HStack(spacing: 12) {
+                            Button { reading = CardReading(cards: shown.map(\.card), start: card.name) } label: {
+                                ReadableThumbnail(url: card.smallImage).contentShape(Rectangle())
                             }
-                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel("Show the card bigger")
+                            Button {
+                                store.edit { $0.updateDeck(deckID) { $0.lead(with: card) } }
+                                dismiss()
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(card.name).font(.headline)
+                                        HStack(spacing: 6) {
+                                            ColorDots(colors: colors(card), size: 14)
+                                            Text(card.typeLine).lineLimit(1)
+                                        }
+                                        .font(.caption).foregroundStyle(.secondary)
+                                        Text(detail(choice)).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .contentShape(Rectangle())
+                                .accessibilityElement(children: .combine)
+                            }
                         }
-                        .foregroundStyle(.primary)
+                        .buttonStyle(.plain)
                     }
                 } header: {
                     if !shown.isEmpty { Text("Sorted by \(order.rawValue.lowercased())") }
                 } footer: {
-                    Text("To use one you don't own, turn off “Only cards I own” while adding cards, search for it, add it, then tap it in the deck and choose “Make this the commander”.")
+                    Text("Tap a picture to read the card, or a name to choose it. To use one you don't own, turn off “Only cards I own” while adding cards, search for it, add it, then tap it in the deck and choose “Make this the commander”.")
                 }
             }
             .overlay {
@@ -224,6 +251,7 @@ struct CommanderPicker: View {
                 }
             }
             .onAppear(perform: load)
+            .sheet(item: $reading) { CardReadingView(reading: $0) }
         }
     }
 

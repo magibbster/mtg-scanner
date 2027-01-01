@@ -59,7 +59,7 @@ struct FilterView: View {
     }
 
     private var places: [(UUID?, String)] {
-        [(nil, "Not in a binder")] + store.locations.sortedByName.map { ($0.id, $0.name) }
+        store.locations.sortedByName.map { ($0.id, $0.name) }
     }
 
     /// Also those already chosen, so that they can be turned off after the last card in them is gone.

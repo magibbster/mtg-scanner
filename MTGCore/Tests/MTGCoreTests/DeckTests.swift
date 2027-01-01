@@ -426,11 +426,11 @@ final class DeckTests: XCTestCase {
         deck.add(card("Abe", mv: 3))
         deck.commanderName = "Boss"
         XCTAssertEqual(deck.namesInOrder, ["Boss", "Zed", "Abe", "Spell"])
-        deck.setClosed(true, [.creatures, .spells])
-        deck.setClosed(false, [.spells])
+        deck.setClosed(true, ["Creatures", "Instants and sorceries"])
+        deck.setClosed(false, ["Instants and sorceries"])
         let saved = try JSONDecoder().decode(Deck.self, from: JSONEncoder().encode(deck))
-        XCTAssertTrue(saved.isClosed(.creatures))
-        XCTAssertFalse(saved.isClosed(.spells))
+        XCTAssertTrue(saved.isClosed("Creatures"))
+        XCTAssertFalse(saved.isClosed("Instants and sorceries"))
 
         deck.poolIDs = [UUID()]
         deck.keptNames = ["Abe"]

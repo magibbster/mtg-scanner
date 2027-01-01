@@ -207,6 +207,7 @@ final class MTGScannerUITests: XCTestCase {
         for _ in 0..<4 where !isOnScreen(text(containing: "30 of 60 cards")) { app.swipeDown() }
         XCTAssertTrue(text(containing: "Need 1 card").exists)
         screenshot("29 Deck")
+        for _ in 0..<4 where !isOnScreen(text(containing: "Llanowar Elves")) { app.swipeUp(velocity: .slow) }
 
         tap(text(containing: "Llanowar Elves"))
         XCTAssertTrue(app.navigationBars["Llanowar Elves"].waitForExistence(timeout: 5))
@@ -314,6 +315,13 @@ final class MTGScannerUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Fill the deck from my cards"].isEnabled) // no colors yet
         tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Use'")).firstMatch)
         screenshot("35 Before filling")
+        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Llanowar Elves'")).firstMatch)
+        XCTAssertTrue(app.navigationBars["Llanowar Elves"].waitForExistence(timeout: 5))
+        screenshot("67 Suggestion to read")
+        app.swipeLeft()
+        XCTAssertTrue(app.navigationBars["Shivan Fire"].waitForExistence(timeout: 5))
+        tap(app.buttons["Close"])
+        XCTAssertTrue(app.buttons["Close"].waitForNonExistence(timeout: 5))
         tap(app.buttons["Fill the deck from my cards"])
         XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 5))
         screenshot("36 Filled")
@@ -322,6 +330,32 @@ final class MTGScannerUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 5))
         tap(app.buttons["Done"])
         XCTAssertTrue(app.buttons["Done"].waitForNonExistence(timeout: 5))
+
+        // Get the cards out by binder, then by color.
+        let groupings = app.segmentedControls.firstMatch
+        for _ in 0..<4 where !isOnScreen(groupings) { app.swipeUp(velocity: .slow) }
+        tap(groupings.buttons["Binder"])
+        let elves = app.buttons["Check off Llanowar Elves"]
+        for _ in 0..<4 where !isOnScreen(elves) { app.swipeUp(velocity: .slow) }
+        tap(elves)
+        XCTAssertTrue(elves.isSelected)
+        screenshot("64 By binder")
+        for _ in 0..<4 where !isOnScreen(groupings) { app.swipeDown(velocity: .slow) }
+        XCTAssertTrue(app.staticTexts["4 of 6 checked"].exists)
+        tap(groupings.buttons["Color"])
+        for _ in 0..<4 where !isOnScreen(elves) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(elves.isSelected)
+        screenshot("65 By color")
+        for _ in 0..<4 where !isOnScreen(groupings) { app.swipeDown(velocity: .slow) }
+        tap(app.buttons["Clear checks"])
+        XCTAssertTrue(app.staticTexts["0 of 6 checked"].waitForExistence(timeout: 5))
+        tap(app.buttons.matching(NSPredicate(format: "label CONTAINS 'All colors' OR value CONTAINS 'All colors'")).firstMatch)
+        // The deck's colors have the same names.
+        app.buttons.matching(identifier: "Red").allElementsBoundByIndex.last { $0.isHittable }?.tap()
+        XCTAssertTrue(elves.waitForNonExistence(timeout: 5))
+        screenshot("66 Only red")
+        tap(groupings.buttons["Type"])
+        for _ in 0..<4 where !isOnScreen(app.buttons["Suggest swaps"]) { app.swipeDown() }
 
         XCTAssertTrue(app.buttons["Suggest swaps"].exists)
         tap(app.buttons["More"])
@@ -417,6 +451,9 @@ final class MTGScannerUITests: XCTestCase {
         tap(app.buttons["Mana cost"])
         XCTAssertTrue(text(containing: "Costs 3 mana").waitForExistence(timeout: 5))
         screenshot("41 Commanders")
+        tap(app.buttons["Show the card bigger"].firstMatch)
+        tap(app.buttons["Close"])
+        XCTAssertTrue(app.buttons["Close"].waitForNonExistence(timeout: 5))
         let search = app.searchFields["Name or type"]
         tap(search)
         search.typeText("krenko")
@@ -443,8 +480,10 @@ final class MTGScannerUITests: XCTestCase {
         tap(app.buttons["Make a deck from this binder"])
         screenshot("47 Deck from a binder")
         tap(app.buttons["Create"])
-        XCTAssertTrue(text(containing: "Instants and sorceries (1)").waitForExistence(timeout: 5)
-            || text(containing: "INSTANTS AND SORCERIES (1)").exists)
+        XCTAssertTrue(app.buttons["Suggest swaps"].waitForExistence(timeout: 5))
+        let heading = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'instants and sorceries (1)'")).firstMatch
+        for _ in 0..<4 where !heading.exists { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(heading.exists)
         screenshot("48 The deck")
     }
 

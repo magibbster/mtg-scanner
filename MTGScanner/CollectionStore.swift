@@ -28,6 +28,7 @@ final class CollectionStore {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-sampleData") {
             library = .sample
+            library.setUpDefaultBinder()
             canSave = false
             return
         }
@@ -43,6 +44,7 @@ final class CollectionStore {
                 ? "Your saved collection couldn't be read. The old file was kept, and a new collection was started."
                 : "Your saved collection couldn't be opened, so changes won't be saved. Close the app and open it again."
         }
+        library.setUpDefaultBinder()
     }
 
     @discardableResult
@@ -89,6 +91,7 @@ final class CollectionStore {
         edit { library in
             library = backup
             library.convertDeckLocations()
+            library.setUpDefaultBinder()
         }
     }
 

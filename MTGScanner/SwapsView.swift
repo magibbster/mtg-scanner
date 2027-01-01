@@ -306,7 +306,7 @@ struct SwapComparisonView: View {
             CardPages(ids: sides.indices.map { AnyHashable($0) },
                       current: Binding(get: { AnyHashable(current) }, set: { current = $0?.base as? Int ?? current })) { index in
                 guard let index = index.base as? Int else { return AnyView(EmptyView()) }
-                return AnyView(page(sides[index], hint: index == 0 ? "Swipe left for the card to put in" : "Swipe right for the card to take out"))
+                return AnyView(BigCard(card: sides[index].card, hint: index == 0 ? "Swipe left for the card to put in" : "Swipe right for the card to take out"))
             }
             .ignoresSafeArea(edges: .bottom)
             .background(Color(.systemGroupedBackground))
@@ -314,29 +314,6 @@ struct SwapComparisonView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Close") { dismiss() } } }
         }
-    }
-
-    private func page(_ side: SwapSide, hint: String) -> some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                AsyncImage(url: side.card.normalImage) { $0.resizable().scaledToFit() } placeholder: {
-                    RoundedRectangle(cornerRadius: 12).fill(.quaternary).aspectRatio(63 / 88, contentMode: .fit)
-                        .overlay { Text(side.card.name).font(.headline) }
-                }
-                .frame(maxWidth: 340)
-                .accessibilityLabel("Picture of \(side.card.name)")
-                Text(hint).font(.footnote).foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(side.card.name).font(.headline)
-                    Text(side.card.typeLine).font(.subheadline).foregroundStyle(.secondary)
-                    if let text = side.card.facts?.text, !text.isEmpty { Text(text) }
-                }
-                .frame(maxWidth: 340, alignment: .leading)
-            }
-            .frame(maxWidth: .infinity)
-            .padding()
-        }
-        .background(Color(.systemGroupedBackground))
     }
 }
 
