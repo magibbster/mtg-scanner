@@ -279,9 +279,11 @@ struct LocationPicker: View {
     }
 }
 
-enum LocationNamePrompt {
+enum LocationNamePrompt: Identifiable {
     case new(Location.Kind)
     case rename(Location)
+
+    var id: String { title }
 
     var title: String {
         switch self {
@@ -294,40 +296,81 @@ enum LocationNamePrompt {
 extension View {
     /// Asks for a name, then creates or renames. `onDone` gets the id of the binder.
     func locationNamePrompt(_ prompt: Binding<LocationNamePrompt?>, onDone: @escaping (UUID) -> Void = { _ in }) -> some View {
-        modifier(LocationNameAlert(prompt: prompt, onDone: onDone))
+        modifier(LocationNameSheet(prompt: prompt, onDone: onDone))
     }
 }
 
-private struct LocationNameAlert: ViewModifier {
+private struct LocationNameSheet: ViewModifier {
     @Binding var prompt: LocationNamePrompt?
     let onDone: (UUID) -> Void
 
     @Environment(CollectionStore.self) private var store
-    @State private var name = ""
+    @State private var saved: UUID?
 
     func body(content: Content) -> some View {
-        content
-            .alert(prompt?.title ?? "", isPresented: Binding(
-                get: { prompt != nil }, set: { if !$0 { prompt = nil } }
-            ), presenting: prompt) { prompt in
-                TextField("Name", text: $name)
-                Button("Cancel", role: .cancel) {}
-                Button("Save") { save(prompt) }
-            }
-            .onChange(of: prompt?.title) {
-                if case .rename(let location) = prompt { name = location.name } else if prompt != nil { name = "" }
-            }
+        content.sheet(item: $prompt) {
+            // The screen below may close too, so wait until this one has.
+            guard let id = saved else { return }
+            saved = nil
+            onDone(id)
+        } content: { prompt in
+            LocationNameView(prompt: prompt) { save(prompt, as: $0) }
+        }
     }
 
-    private func save(_ prompt: LocationNamePrompt) {
+    private func save(_ prompt: LocationNamePrompt, as name: String) {
         switch prompt {
         case .new(let kind):
-            onDone(store.edit { $0.addLocation(name: name, kind: kind) })
+            saved = store.edit { $0.addLocation(name: name, kind: kind) }
         case .rename(let location):
-            guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
             store.edit { $0.renameLocation(location.id, to: name) }
-            onDone(location.id)
+            saved = location.id
         }
+    }
+}
+
+/// A screen of our own, because the text field of a system alert cuts off letters if the user has chosen larger text.
+private struct LocationNameView: View {
+    let prompt: LocationNamePrompt
+    let onSave: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @FocusState private var isEditing: Bool
+
+    init(prompt: LocationNamePrompt, onSave: @escaping (String) -> Void) {
+        self.prompt = prompt
+        self.onSave = onSave
+        var name = ""
+        if case .rename(let location) = prompt { name = location.name }
+        _name = State(initialValue: name)
+    }
+
+    private var isEmpty: Bool { name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Name", text: $name)
+                    .focused($isEditing)
+                    .submitLabel(.done)
+                    .onSubmit(save)
+            }
+            .navigationTitle(prompt.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Save", action: save).disabled(isEmpty) }
+            }
+            .onAppear { isEditing = true }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func save() {
+        guard !isEmpty else { return }
+        onSave(name)
+        dismiss()
     }
 }
 

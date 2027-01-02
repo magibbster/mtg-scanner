@@ -27,9 +27,9 @@ struct AboutView: View {
                 }
 
                 Section("What's new in \(AppInfo.version)") {
-                    Text("Group a deck's cards by color or binder, and check each one off as you get it out or put it back.")
-                    Text("Cards you don't choose a binder for now go in a default binder. The ones that weren't in a binder have moved there.")
-                    Text("Tap a suggested card to read it, and swipe to see the others.")
+                    Text("When you check off a deck's cards, choosing a color shows every card with that color, and a card that's in two binders shows in both.")
+                    Text("Your commander is no longer on the list for checking off cards.")
+                    Text("Binder names aren't cut off while you type them.")
                 }
 
                 Section("How to") {

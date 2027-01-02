@@ -23,6 +23,20 @@ public enum ColorPile: String, CaseIterable, Sendable {
     }
 }
 
+extension ColorPile {
+    /// Whether to show a card when the user picks this. A color shows every card that has it, also if it has others.
+    public func includes(_ card: DeckCard) -> Bool {
+        switch self {
+        case .white: card.shownColors.contains(.white)
+        case .blue: card.shownColors.contains(.blue)
+        case .black: card.shownColors.contains(.black)
+        case .red: card.shownColors.contains(.red)
+        case .green: card.shownColors.contains(.green)
+        case .multicolor, .colorless: ColorPile(card) == self
+        }
+    }
+}
+
 /// Where to get a card of a deck.
 public enum CardPlace: Hashable, Sendable {
     /// Nil if the card isn't in a binder.
@@ -45,6 +59,13 @@ public struct DeckPiece: Identifiable, Hashable, Sendable {
     public var place: CardPlace
     public var setCode: String
     public var setName: String
+    /// The pieces these copies can be used instead of. Empty unless the deck already has enough from another place.
+    var replaces: Set<String> = []
+    /// Other places that have as many copies as the deck needs.
+    public var elsewhere: [CardPlace] = []
+
+    /// What checking it off marks. The same card from another place is then done too.
+    public var checks: Set<String> { replaces.isEmpty ? [id] : replaces }
 
     /// Stays the same while the copies stay where they are.
     public var id: String {
@@ -58,7 +79,7 @@ public struct DeckPileRow: Identifiable, Hashable, Sendable {
     public var pieces: [DeckPiece]
     public var id: String { pieces.map(\.id).joined(separator: "+") }
     /// The copies that the user has, which can be checked off.
-    public var ids: Set<String> { Set(pieces.filter { $0.place != .missing }.map(\.id)) }
+    public var ids: Set<String> { Set(pieces.filter { $0.place != .missing }.flatMap(\.checks)) }
 }
 
 public struct DeckPile: Identifiable, Sendable {
@@ -72,20 +93,22 @@ public struct DeckPile: Identifiable, Sendable {
     public var ownedCount: Int { pieces.reduce(0) { $0 + $1.card.quantity } }
 
     public func checkedCount(in deck: Deck) -> Int {
-        pieces.filter { deck.isChecked([$0.id]) }.reduce(0) { $0 + $1.card.quantity }
+        pieces.filter { deck.isChecked($0.checks) }.reduce(0) { $0 + $1.card.quantity }
     }
 
     private var pieces: [DeckPiece] { rows.flatMap(\.pieces).filter { $0.place != .missing } }
 }
 
 extension Library {
-    /// Where to get every card of a deck but the basic lands. Any printing will do. Each card comes from as few places as possible,
-    /// and from the deck's own binders if they have it.
-    public func pieces(of deck: Deck) -> [DeckPiece] {
+    /// Where to get every card of a deck but the commander and the basic lands. Any printing will do. Each card comes from as few
+    /// places as possible, and from the deck's own binders if they have it.
+    /// - Parameter withAlternatives: Adds each card again for every other place that has enough copies of it.
+    public func pieces(of deck: Deck, withAlternatives: Bool = false) -> [DeckPiece] {
         let names = Set(deck.cards.map(\.name)), pools = Set(pools(for: deck).map(\.id))
         let owned = Dictionary(grouping: entries.filter { names.contains($0.name) }, by: \.name)
         let binderNames = Dictionary(locations.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-        return deck.cards.flatMap { card -> [DeckPiece] in
+        let leader = deck.commander?.name
+        return deck.cards.filter { $0.name != leader }.flatMap { card -> [DeckPiece] in
             var needed = card.quantity
             var pieces: [DeckPiece] = []
             func take(_ copies: Int, from place: CardPlace, set: (code: String, name: String)) {
@@ -111,14 +134,27 @@ extension Library {
                 for set in sets { take(min(needed, set.count), from: .binder(place.place), set: (set.code, set.name)) }
             }
             take(needed, from: .missing, set: ("", ""))
+            let enough = places.filter { $0.count == card.quantity }.map { CardPlace.binder($0.place) }
+            for index in pieces.indices { pieces[index].elsewhere = enough.filter { $0 != pieces[index].place } }
+            guard withAlternatives else { return pieces }
+            let used = Set(pieces.map(\.place)), ids = Set(pieces.map(\.id))
+            for place in places where place.count == card.quantity && !used.contains(.binder(place.place)) {
+                // The printing it has most of.
+                let sets = Dictionary(grouping: place.stacks, by: \.setCode)
+                guard let stacks = sets.values.max(by: { ($0.cardCount, $1[0].setCode) < ($1.cardCount, $0[0].setCode) }) else { continue }
+                let here = CardPlace.binder(place.place)
+                pieces.append(DeckPiece(card: card, place: here, setCode: stacks[0].setCode, setName: stacks[0].setName,
+                                        replaces: ids, elsewhere: enough.filter { $0 != here }))
+            }
             return pieces
         }
     }
 
     /// The cards of a deck by color or by binder, with only those of one color or place if asked. Empty when grouped by type.
+    /// A card that could come from either of two binders is in both, so each binder's list is complete.
     public func piles(of deck: Deck, by grouping: DeckGrouping, color: ColorPile? = nil, place: CardPlace? = nil) -> [DeckPile] {
-        let pieces = pieces(of: deck).filter {
-            (color == nil || ColorPile($0.card) == color) && (place == nil || $0.place == place)
+        let pieces = pieces(of: deck, withAlternatives: grouping == .binder || place != nil).filter {
+            (color?.includes($0.card) ?? true) && (place == nil || $0.place == place)
         }
         switch grouping {
         case .type: return []

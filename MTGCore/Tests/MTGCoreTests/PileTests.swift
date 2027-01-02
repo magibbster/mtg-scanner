@@ -43,6 +43,8 @@ final class PileTests: XCTestCase {
         XCTAssertEqual(colors[1].rows.map(\.pieces.count), [3])
         XCTAssertEqual(colors[1].ownedCount, 3)
         XCTAssertEqual(titles(library.piles(of: deck, by: .binder, color: .blue, place: .binder(box))), ["Box 1"])
+        XCTAssertEqual(titles(library.piles(of: deck, by: .color, color: .blue)), ["Blue 4", "Multicolor 2"]) // gold is blue too
+        XCTAssertEqual(titles(library.piles(of: deck, by: .color, color: .multicolor)), ["Multicolor 2"])
         XCTAssertEqual(titles(library.piles(of: deck, by: .color, place: .binder(main))), ["Blue 2", "Multicolor 1", "Colorless 2"])
         XCTAssertEqual(library.piles(of: deck, by: .type).count, 0)
         // Every copy is somewhere, once.
@@ -69,6 +71,40 @@ final class PileTests: XCTestCase {
         XCTAssertEqual(titles(library.piles(of: deck, by: .binder)), ["Main binder 2"])
         deck.poolIDs = [box]
         XCTAssertEqual(titles(library.piles(of: deck, by: .binder)), ["Box 1", "Main binder 1"])
+    }
+
+    func testCommanderAndCardsInTwoBinders() throws {
+        var library = Library()
+        library.setUpDefaultBinder()
+        let box = library.addLocation(name: "Box", kind: .binder)
+        func own(_ card: ScryfallCard, _ copies: Int, _ place: UUID?) { library.add(CollectionEntry(card: card, quantity: copies, locationID: place)) }
+        own(card("Boss", cost: "{W}{U}"), 1, box)
+        own(card("Twice", cost: "{U}", set: "aaa"), 2, box)
+        own(card("Twice", cost: "{U}", set: "bbb"), 1, nil)
+        own(card("Once", cost: "{W}"), 1, nil)
+        var deck = Deck(name: "Deck", format: .commander)
+        deck.lead(with: DeckCard(card("Boss", cost: "{W}{U}")))
+        deck.add(DeckCard(card("Twice", cost: "{U}")))
+        deck.add(DeckCard(card("Once", cost: "{W}")))
+
+        // The card that's in two binders is under both, and counts once in the deck.
+        let piles = library.piles(of: deck, by: .binder)
+        XCTAssertEqual(titles(piles), ["Box 1", "Main binder 2"])
+        XCTAssertEqual(names(piles[1]), ["1 Once aaa", "1 Twice bbb"])
+        XCTAssertEqual(piles[1].rows[1].pieces[0].elsewhere, [.binder(box)])
+        XCTAssertEqual(piles[0].rows[0].pieces[0].elsewhere, [.binder(library.defaultBinder?.id)])
+        XCTAssertEqual(library.pieces(of: deck).map(\.card.name), ["Twice", "Once"]) // no commander
+        XCTAssertEqual(titles(library.piles(of: deck, by: .color)), ["White 1", "Blue 1"])
+        XCTAssertEqual(titles(library.piles(of: deck, by: .color, place: .binder(library.defaultBinder?.id))), ["White 1", "Blue 1"])
+        // Getting it from either place is enough.
+        deck.setChecked(true, piles[1].rows[1].ids)
+        XCTAssertEqual(piles.map { $0.checkedCount(in: deck) }, [1, 1])
+        deck.setChecked(false, piles[0].rows[0].ids)
+        XCTAssertFalse(deck.hasChecks)
+        // A place without enough copies isn't an alternative.
+        deck = Deck(name: "Two", format: .casual)
+        deck.add(DeckCard(card("Twice", cost: "{U}")), copies: 2)
+        XCTAssertEqual(titles(library.piles(of: deck, by: .binder)), ["Box 2"])
     }
 
     func testDefaultBinder() throws {

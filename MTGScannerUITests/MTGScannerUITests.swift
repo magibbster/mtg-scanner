@@ -12,8 +12,10 @@ final class MTGScannerUITests: XCTestCase {
         super.record(issue)
     }
 
-    private func launch(importing text: String? = nil, cameraShowing card: String? = nil, withFullDeck: Bool = false) {
-        app.launchArguments = ["-sampleData"]
+    private func launch(importing text: String? = nil, cameraShowing card: String? = nil, withFullDeck: Bool = false,
+                        withChecklist: Bool = false, largeText: Bool = false) {
+        app.launchArguments = ["-sampleData"] + (largeText ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"] : [])
+        app.launchEnvironment["CHECKLIST"] = withChecklist ? "1" : nil
         app.launchEnvironment["IMPORT_TEXT"] = text
         app.launchEnvironment["SAMPLE_CARD"] = card
         app.launchEnvironment["FULL_DECK"] = withFullDeck ? "1" : nil
@@ -56,10 +58,11 @@ final class MTGScannerUITests: XCTestCase {
         screenshot("3 Selecting")
         tap(app.buttons["Move…"])
         tap(app.buttons["New binder…"])
-        let name = app.alerts.textFields.firstMatch
+        let name = app.textFields["Name"]
         tap(name)
         name.typeText("Elves")
-        tap(app.alerts.buttons["Save"])
+        tap(app.buttons["Save"])
+        XCTAssertTrue(app.buttons["Save"].waitForNonExistence(timeout: 5))
 
         // Cards still open from the main list after select mode.
         tap(text(containing: "Opt, "))
@@ -489,7 +492,7 @@ final class MTGScannerUITests: XCTestCase {
     }
 
     func testHoldingABinder() {
-        launch()
+        launch(largeText: true)
         tap(app.tabBars.buttons["Binders & Decks"])
         let binder = text(containing: "Trade binder")
         XCTAssertTrue(binder.waitForExistence(timeout: 5))
@@ -498,7 +501,41 @@ final class MTGScannerUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Make a deck from this binder"].isEnabled) // it's empty
         screenshot("49 Binder menu")
         tap(app.buttons["Rename…"])
-        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Rename Trade binder"].waitForExistence(timeout: 5))
+        let name = app.textFields["Name"]
+        tap(name)
+        name.typeText(" page")
+        screenshot("68 Naming a binder")
+        tap(app.buttons["Save"])
+        XCTAssertTrue(text(containing: "Trade binder page").waitForExistence(timeout: 5))
+    }
+
+    func testChecklistOfACommanderDeck() {
+        launch(withChecklist: true)
+        tap(app.tabBars.buttons["Binders & Decks"])
+        tap(text(containing: "Checklist"))
+        XCTAssertTrue(app.buttons["Change commander"].waitForExistence(timeout: 5))
+        let groupings = app.segmentedControls.firstMatch
+        for _ in 0..<5 where !isOnScreen(groupings) { app.swipeUp(velocity: .slow) }
+        tap(groupings.buttons["Binder"])
+        // Opt is in both binders. Checking one checks the other, and it counts once.
+        let opts = app.buttons.matching(identifier: "Check off Opt")
+        for _ in 0..<4 where opts.count < 2 { app.swipeUp(velocity: .slow) }
+        XCTAssertEqual(opts.count, 2)
+        XCTAssertFalse(app.buttons["Check off Test Boss"].exists)
+        XCTAssertFalse(app.buttons["Change commander"].exists)
+        opts.element(boundBy: 1).tap()
+        XCTAssertTrue(opts.element(boundBy: 0).isSelected)
+        screenshot("69 Checklist")
+        for _ in 0..<4 where !isOnScreen(groupings) { app.swipeDown(velocity: .slow) }
+        XCTAssertTrue(app.staticTexts["1 of 3 checked"].exists)
+        // Blue shows the card that's blue and green too.
+        tap(app.buttons.matching(NSPredicate(format: "label CONTAINS 'All colors' OR value CONTAINS 'All colors'")).firstMatch)
+        app.buttons.matching(identifier: "Blue").allElementsBoundByIndex.last { $0.isHittable }?.tap()
+        XCTAssertTrue(app.buttons["Check off Llanowar Elves"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Check off Test Gold"].exists)
+        XCTAssertFalse(app.buttons["Check off Test Boss"].exists)
+        screenshot("70 Blue cards")
     }
 
     func testLanguageFilter() {

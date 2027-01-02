@@ -45,7 +45,7 @@ struct DeckView: View {
                     if let commander = deck.commander { Section("Commander") { choice(commander, available[commander.name]) } }
                 } else {
                     summary(deck, available)
-                    if deck.format == .commander { commander(deck, available) }
+                    if showsCommander(deck) { commander(deck, available) }
                     if deck.format == .prerelease || !store.locations.isEmpty { pool(deck) }
                     Section("Deck help") {
                         Button("Suggest cards", systemImage: "wand.and.stars") { sheet = .suggest }
@@ -53,7 +53,7 @@ struct DeckView: View {
                         Button("Check the balance", systemImage: "scalemass") { sheet = .balance }
                     }
                 }
-                if !isSelecting, !deck.cards.isEmpty { grouping(deck) }
+                if !isSelecting, deck.cards.contains(where: { $0.name != deck.commander?.name }) { grouping(deck) }
                 if isSelecting || deck.grouping == .type { typeSections(deck, available) } else { pileSections(deck, available) }
                 if !isSelecting {
                     addSection(deck)
@@ -214,9 +214,14 @@ struct DeckView: View {
         }
     }
 
+    /// The commander isn't on the lists for getting cards out, or part of what's picked by color or binder.
+    private func showsCommander(_ deck: Deck) -> Bool {
+        deck.format == .commander && (deck.commander == nil || deck.grouping == .type && color == nil && place == nil)
+    }
+
     /// In the order they're listed, for swiping between them.
     private func shownNames(_ deck: Deck) -> [String] {
-        var names = [deck.commander?.name].compactMap { $0 }
+        var names = showsCommander(deck) ? [deck.commander?.name].compactMap { $0 } : []
         for name in deck.grouping == .type ? typeGroups(deck).flatMap({ $0.cards.map(\.name) }) : piles(deck).flatMap({ $0.rows.map(\.card.name) })
         where !names.contains(name) { names.append(name) }
         return names
@@ -225,12 +230,12 @@ struct DeckView: View {
     /// How to group the cards, and which to show.
     private func grouping(_ deck: Deck) -> some View {
         let pieces = store.library.pieces(of: deck)
-        let places = store.library.places(in: pieces), colors = Set(pieces.map { ColorPile($0.card) })
+        let places = store.library.places(in: store.library.pieces(of: deck, withAlternatives: true))
         let owned = pieces.filter { $0.place != .missing }
-        let checked = owned.filter { deck.isChecked([$0.id]) }.reduce(0) { $0 + $1.card.quantity }
+        let checked = owned.filter { deck.isChecked($0.checks) }.reduce(0) { $0 + $1.card.quantity }
         let total = owned.reduce(0) { $0 + $1.card.quantity }
         // Keeps the chosen ones on the menus after their last card is gone.
-        let shownColors = ColorPile.allCases.filter { colors.contains($0) || $0 == color }
+        let shownColors = ColorPile.allCases.filter { pile in pile == color || pieces.contains { pile.includes($0.card) } }
         let shownPlaces = places + [place].compactMap { $0 }.filter { !places.contains($0) }
         return Section {
             Picker("Group by", selection: Binding(get: { deck.grouping }, set: { value in
@@ -271,7 +276,7 @@ struct DeckView: View {
             Text("Group cards by")
         } footer: {
             if deck.grouping != .type {
-                Text("Tap a circle as you get each card out. When you put the deck away, clear the checks and use the list again. Basic lands aren't on it.")
+                Text("Tap a circle as you get each card out. When you put the deck away, clear the checks and use the list again. \(deck.format == .commander ? "Your commander and basic lands aren't on it." : "Basic lands aren't on it.")")
             }
         }
     }
@@ -293,6 +298,8 @@ struct DeckView: View {
                 DeckCardRow(card: row.card, available: isByBinder && !isMissing ? nil : available, currency: currency,
                             binder: isByBinder ? nil : store.library.whereabouts(of: row.card.name),
                             setName: isByBinder ? row.pieces[0].setName : nil,
+                            elsewhere: isByBinder && !row.pieces[0].elsewhere.isEmpty
+                                ? "Or get it from \(row.pieces[0].elsewhere.map(store.library.name(of:)).formatted(.list(type: .or)))" : nil,
                             isFocus: deck.focusNames?.contains(row.card.name) == true)
                     .opacity(isChecked ? 0.5 : 1)
                     .contentShape(Rectangle())
@@ -444,6 +451,8 @@ struct DeckCardRow: View {
     var binder: String?
     /// The set to look for.
     var setName: String?
+    /// Other places to get it from.
+    var elsewhere: String?
     /// Whether the deck is built around it.
     var isFocus = false
 
@@ -461,6 +470,7 @@ struct DeckCardRow: View {
                 }
                 if let available { AvailabilityLabel(available: available).font(.caption).labelStyle(CompactLabelStyle()) }
                 if let setName, !setName.isEmpty { Text(setName).font(.caption).foregroundStyle(.secondary) }
+                if let elsewhere { Text(elsewhere).font(.caption).foregroundStyle(.tint) }
                 if let binder { BinderLabel(text: binder) }
             }
             Spacer(minLength: 0)
